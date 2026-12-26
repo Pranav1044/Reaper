@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -99,15 +100,46 @@ def wake_settings(config: dict[str, Any]) -> dict[str, float]:
     }
 
 
+FRAME_MS = 20
+SPEECH_RMS_RATIO = 0.18
+SPEECH_RMS_FLOOR = 40.0
+
+
+def frame_rms(pcm: bytes) -> float:
+    usable = pcm[: len(pcm) - (len(pcm) % SAMPLE_WIDTH)]
+    if not usable:
+        return 0.0
+    samples = memoryview(usable).cast("h")
+    total = 0.0
+    for sample in samples:
+        total += float(sample) * float(sample)
+    return math.sqrt(total / len(samples))
+
+
 def speech_ms(pcm: bytes, peak_limit: int) -> int:
-    frame = int(SAMPLE_RATE * 0.02) * SAMPLE_WIDTH
+    """Count voiced milliseconds. peak_limit is the clip quietness floor.
+
+    Speech is bursty: a real command can peak at 2000-3700 while most 20 ms
+    slices stay below wake_min_peak. Count a frame when its RMS is close to
+    the loudest frame in this clip, not when that slice independently hits
+    the clip-level peak gate.
+    """
+    frame = int(SAMPLE_RATE * (FRAME_MS / 1000.0)) * SAMPLE_WIDTH
     if frame <= 0 or not pcm:
         return 0
-    voiced = 0
-    for start in range(0, len(pcm) - frame + 1, frame):
-        if peak_amplitude(pcm[start : start + frame]) >= peak_limit:
-            voiced += 20
-    return voiced
+    if peak_amplitude(pcm) < peak_limit:
+        return 0
+    rms_values = [
+        frame_rms(pcm[start : start + frame])
+        for start in range(0, len(pcm) - frame + 1, frame)
+    ]
+    if not rms_values:
+        return 0
+    loudest = max(rms_values)
+    if loudest <= 0:
+        return 0
+    floor = max(loudest * SPEECH_RMS_RATIO, SPEECH_RMS_FLOOR)
+    return sum(FRAME_MS for rms in rms_values if rms >= floor)
 
 
 def remainder_text(text: str, commands: dict[str, Any], wake_already: bool) -> str | None:

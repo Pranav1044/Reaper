@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import math
+import struct
 import sys
 from pathlib import Path
 
 from core.intent import load_commands, route_text
+from core.mic_stream import SAMPLE_RATE
 from core.runtime import (
     InstanceLock,
     attach_console_guard,
@@ -14,7 +17,52 @@ from core.runtime import (
     pythonw_path,
     write_log,
 )
-from reaper import known_command_text, only_wake_word, route_heard, session_action, with_wake_word
+from mic_test import SAMPLE_WIDTH, peak_amplitude
+from reaper import (
+    known_command_text,
+    only_wake_word,
+    route_heard,
+    session_action,
+    speech_ms,
+    wake_settings,
+    with_wake_word,
+)
+
+
+def tone_frame(peak: int, freq: float = 180.0) -> bytes:
+    samples = int(SAMPLE_RATE * 0.02)
+    out = bytearray()
+    for index in range(samples):
+        value = int(peak * math.sin(2 * math.pi * freq * index / SAMPLE_RATE))
+        out += struct.pack("<h", max(-32767, min(32767, value)))
+    return bytes(out)
+
+
+def silence_frame() -> bytes:
+    return b"\x00\x00" * int(SAMPLE_RATE * 0.02)
+
+
+def bursty_command_pcm() -> bytes:
+    """Two seconds like the wake preroll: 500 ms of speech, clip peak 2500.
+
+    Only some 20 ms slices reach peak 900. The old counter scored this as
+    about 180 ms and rejected it as short_or_quiet.
+    """
+    frames = [silence_frame() for _ in range(20)]
+    for index in range(25):
+        frames.append(tone_frame(2500 if index % 3 == 0 else 550))
+    frames.extend(silence_frame() for _ in range(55))
+    return b"".join(frames)
+
+
+def click_pcm() -> bytes:
+    frames = [tone_frame(3000) for _ in range(4)]
+    frames.extend(silence_frame() for _ in range(96))
+    return b"".join(frames)
+
+
+def quiet_pcm() -> bytes:
+    return b"".join(tone_frame(400) for _ in range(40))
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -79,6 +127,40 @@ def run_checks() -> int:
         failed += 1
     full = route_text("Reaper gaana roko", commands)
     if not check("Reaper gaana roko is a command", not only_wake_word(full, commands)):
+        failed += 1
+
+    print("Checking wake speech duration...")
+    settings = wake_settings({})
+    command_pcm = bursty_command_pcm()
+    command_peak = peak_amplitude(command_pcm)
+    command_voiced = speech_ms(command_pcm, int(settings["min_peak"]))
+    if not check(
+        "bursty command peak stays loud",
+        command_peak >= 2000,
+        str(command_peak),
+    ):
+        failed += 1
+    if not check(
+        "bursty command is long enough",
+        command_voiced >= settings["min_speech_ms"],
+        f"speech_ms={command_voiced}",
+    ):
+        failed += 1
+    click_voiced = speech_ms(click_pcm(), int(settings["min_peak"]))
+    if not check(
+        "short click stays short",
+        click_voiced < settings["min_speech_ms"],
+        f"speech_ms={click_voiced}",
+    ):
+        failed += 1
+    quiet_voiced = speech_ms(quiet_pcm(), int(settings["min_peak"]))
+    if not check("quiet clip has no speech", quiet_voiced == 0, f"speech_ms={quiet_voiced}"):
+        failed += 1
+    if not check(
+        "wake thresholds stay the same",
+        settings["min_speech_ms"] == 350 and settings["min_peak"] == 900,
+        str(settings),
+    ):
         failed += 1
 
     print("Checking wake-word prefix...")
