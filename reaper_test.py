@@ -161,6 +161,38 @@ def run_checks() -> int:
     full = route_text("Reaper gaana roko", commands)
     if not check("Reaper gaana roko is a command", not only_wake_word(full, commands)):
         failed += 1
+    mixed = route_heard(
+        {"en-IN": [{"transcript": "Reaper"}, {"transcript": "what time is it"}], "hi-IN": []},
+        commands,
+        wake_already=False,
+    )
+    mixed.alternatives = ["Reaper", "what time is it"]
+    if not check("background alternative does not cancel Reaper-only listen", only_wake_word(mixed, commands)):
+        failed += 1
+    background = route_heard(
+        {"en-IN": [{"transcript": "pause the song"}], "hi-IN": []},
+        commands,
+        wake_already=False,
+    )
+    if not check("unmatched background talk stays silent", background.ignored):
+        failed += 1
+    badlo = route_text("Reaper gana badlo", commands)
+    if not check("gana badlo is next", badlo.intent == "next", badlo.intent or "none"):
+        failed += 1
+    bajao = route_text("Reaper Liggi bajao", commands)
+    if not check(
+        "bajao is stripped from the song name",
+        bajao.intent == "play" and bajao.song_query == "liggi",
+        f"{bajao.intent} {bajao.song_query}",
+    ):
+        failed += 1
+    baja_do = route_text("Reaper Liggi baja do", commands)
+    if not check(
+        "baja do is stripped from the song name",
+        baja_do.intent == "play" and baja_do.song_query == "liggi",
+        f"{baja_do.intent} {baja_do.song_query}",
+    ):
+        failed += 1
 
     print("Checking wake speech duration...")
     settings = wake_settings({})

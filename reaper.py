@@ -146,6 +146,15 @@ def speech_ms(pcm: bytes, peak_limit: int) -> int:
     return sum(FRAME_MS for rms in rms_values if rms >= floor)
 
 
+def play_listen_beep() -> None:
+    try:
+        import winsound
+
+        winsound.Beep(880, 160)
+    except Exception:
+        pass
+
+
 def wait_for_speak(worker: threading.Thread, log) -> None:
     """Return only after speech finishes, so the next listen cannot hear Reaper."""
     worker.join(SPEAK_WAIT_SECONDS)
@@ -254,14 +263,17 @@ def only_wake_word(routed, commands: dict[str, Any]) -> bool:
     texts = list(routed.alternatives) or ([routed.transcript] if routed.transcript else [])
     if not texts:
         return True
+    heard_wake = False
     for text in texts:
         remainder, heard = detect_wake_word(normalize(text), commands)
-        candidate = remainder if heard else normalize(text)
-        if command_follows(candidate, commands) or session_action(
-            [text], commands, wake_already=True
+        if not heard:
+            continue
+        heard_wake = True
+        if command_follows(remainder, commands) or session_action(
+            [text], commands, wake_already=False
         ):
             return False
-    return True
+    return heard_wake
 
 
 def valid_command(routed) -> bool:
@@ -562,9 +574,10 @@ class ReaperApp:
                     self.speak(INTERNET_REPLY, important=True)
                     self.internet_spoken = True
             return
-        routed = route_heard(results, self.commands, wake_already=True)
+        routed = route_heard(results, self.commands, wake_already=False)
         if only_wake_word(routed, self.commands):
             self.log("wake word only, listening for the command")
+            play_listen_beep()
             answer = self.listen_answer()
             if self.pending_session and self.apply_session(self.pending_session):
                 return
