@@ -57,6 +57,7 @@ class VoiceReply:
         self._client: genai.Client | None = None
         self._fallback: pyttsx3.Engine | None = None
         self._gemini_lock = threading.Lock()
+        self._gemini_thread: threading.Thread | None = None
         self.clear_other_voice_cache()
 
     def has_api_key(self) -> bool:
@@ -132,10 +133,12 @@ class VoiceReply:
         if path.exists():
             path.rmdir()
 
-    def pregenerate_line(self, text: str) -> list[Path]:
+    def pregenerate_line(self, text: str, limit: int | None = None) -> list[Path]:
         saved: list[Path] = []
-        for variation in range(1, self.variations + 1):
-            print(f"  Caching '{text}' variation {variation}/{self.variations}...", flush=True)
+        count = self.variations if limit is None else max(1, min(limit, self.variations))
+        for variation in range(1, count + 1):
+            print(f"  Caching '{text}' variation {variation}/{count}...", flush=True)
+            started = time.perf_counter()
             try:
                 saved.append(
                     self._gemini_audio(
@@ -145,6 +148,10 @@ class VoiceReply:
                         variation,
                         timeout=self.cache_timeout,
                     )
+                )
+                print(
+                    f"  Cached variation {variation} in {time.perf_counter() - started:.1f}s.",
+                    flush=True,
                 )
             except Exception as error:
                 print(f"  Cache variation {variation} failed: {error}", flush=True)
@@ -231,58 +238,84 @@ class VoiceReply:
             return path
 
         wait_for = timeout if timeout is not None else self.cache_timeout
+        if self._gemini_thread is not None and self._gemini_thread.is_alive():
+            raise RuntimeError("Gemini TTS is still busy from an earlier request.")
         if not self._gemini_lock.acquire(timeout=wait_for):
             raise RuntimeError("Gemini TTS is still busy from an earlier request.")
 
-        try:
-            if path.exists() and path.stat().st_size > 0:
-                return path
-            client = self._client_or_raise()
-            interaction = client.interactions.create(
-                model=self.model,
-                input=[
-                    {
-                        "type": "user_input",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": text,
-                                "annotations": [
-                                    {
-                                        "type": "speech_metadata",
-                                        "style": style,
-                                    }
-                                ],
-                            }
-                        ],
-                    }
-                ],
-                response_format={"type": "audio"},
-                generation_config={"speech_config": [{"voice": voice}]},
-                timeout=wait_for,
-                automatic_continuation=False,
-            )
-            status = str(getattr(interaction, "status", "") or "")
-            if status and status not in {"completed", "succeeded"}:
-                errors = getattr(interaction, "errors", None)
-                raise RuntimeError(f"Gemini TTS status was {status}: {errors}")
-            audio = getattr(getattr(interaction, "output_audio", None), "data", None)
-            if not audio:
-                raise RuntimeError("Gemini TTS returned no audio.")
-            raw = base64.b64decode(audio) if isinstance(audio, str) else bytes(audio)
-            if not raw:
-                raise RuntimeError("Gemini TTS returned empty audio.")
-            path.write_bytes(raw)
-            return path
-        except Exception as error:
+        result: dict[str, Any] = {}
+
+        def worker() -> None:
+            try:
+                result["path"] = self._request_gemini_audio(text, voice, style, path, wait_for)
+            except Exception as error:
+                result["error"] = error
+            finally:
+                self._gemini_lock.release()
+
+        thread = threading.Thread(target=worker, daemon=True)
+        self._gemini_thread = thread
+        thread.start()
+        thread.join(wait_for)
+        if thread.is_alive():
+            raise RuntimeError(f"Gemini TTS took longer than {wait_for:.0f} seconds.")
+        if "error" in result:
+            error = result["error"]
             message = str(error).lower()
             if "timed out" in message or "timeout" in message:
                 raise RuntimeError(
                     f"Gemini TTS took longer than {wait_for:.0f} seconds."
                 ) from error
-            raise
-        finally:
-            self._gemini_lock.release()
+            raise error
+        return result["path"]
+
+    def _request_gemini_audio(
+        self,
+        text: str,
+        voice: str,
+        style: str,
+        path: Path,
+        timeout: float,
+    ) -> Path:
+        if path.exists() and path.stat().st_size > 0:
+            return path
+        client = self._client_or_raise()
+        interaction = client.interactions.create(
+            model=self.model,
+            input=[
+                {
+                    "type": "user_input",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": text,
+                            "annotations": [
+                                {
+                                    "type": "speech_metadata",
+                                    "style": style,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+            response_format={"type": "audio"},
+            generation_config={"speech_config": [{"voice": voice}]},
+            timeout=timeout,
+            automatic_continuation=False,
+        )
+        status = str(getattr(interaction, "status", "") or "")
+        if status and status not in {"completed", "succeeded"}:
+            errors = getattr(interaction, "errors", None)
+            raise RuntimeError(f"Gemini TTS status was {status}: {errors}")
+        audio = getattr(getattr(interaction, "output_audio", None), "data", None)
+        if not audio:
+            raise RuntimeError("Gemini TTS returned no audio.")
+        raw = base64.b64decode(audio) if isinstance(audio, str) else bytes(audio)
+        if not raw:
+            raise RuntimeError("Gemini TTS returned empty audio.")
+        path.write_bytes(raw)
+        return path
 
     def _speak_edge_or_offline(self, text: str) -> str:
         try:

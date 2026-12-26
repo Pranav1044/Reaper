@@ -102,18 +102,23 @@ def main() -> int:
     print()
 
     try:
-        print("Preparing cached replies...", flush=True)
+        print("Preparing one cached version of each reply...", flush=True)
         for kind, text in TEST_LINES:
             if kind == "cached":
-                saved = voice.pregenerate_line(text)
+                saved = voice.pregenerate_line(text, limit=1)
                 if saved:
-                    print(f"  Cached {len(saved)} version(s) of '{text}'.", flush=True)
+                    print(f"  Ready to play '{text}'.", flush=True)
                 else:
                     print(f"  No Gemini cache for '{text}'. The test will use a fallback voice.", flush=True)
         print("Playing the test lines...", flush=True)
         for kind, text in TEST_LINES:
             speak_line(voice, kind, text)
             time.sleep(0.4)
+
+        print("Saving the remaining cached variations...", flush=True)
+        for kind, text in TEST_LINES:
+            if kind == "cached":
+                voice.pregenerate_line(text)
 
         print("Reply finished. Listening again to catch a false wake-up...")
         detected, heard = listen_after_reply()
