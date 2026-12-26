@@ -138,6 +138,15 @@ def resolve_choice(
                 "transcripts": transcripts,
                 "attempts": attempts,
             }
+        if isinstance(answer, str) and answer.startswith("artist:"):
+            return {
+                "action": "other_artist",
+                "track": None,
+                "artist": answer.split(":", 1)[1].strip(),
+                "reply": "",
+                "transcripts": transcripts,
+                "attempts": attempts,
+            }
         if attempts >= 2:
             reply = reply_text(catalog, "choice_cancelled") or "Theek hai sir"
             return {

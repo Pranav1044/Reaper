@@ -12,21 +12,21 @@
   ],
   "cases": [
     {
-      "name": "exact song name plays",
+      "name": "exact song name asks which artist",
       "queries": ["liggi"],
-      "action": "play",
+      "action": "ask_choice",
       "track": "Liggi"
     },
     {
-      "name": "misheard Hope still plays when the match is strong",
+      "name": "misheard Hope asks which artist when the song is not saved",
       "queries": ["hop"],
-      "action": "play",
+      "action": "ask_choice",
       "track": "Hope"
     },
     {
       "name": "later speech alternative can win over the first",
       "queries": ["zzzzq", "liggi"],
-      "action": "play",
+      "action": "ask_choice",
       "track": "Liggi"
     },
     {
@@ -56,8 +56,15 @@
     },
     {
       "name": "saved earlier choice skips the question",
-      "queries": ["love"],
-      "saved": {"love": "love2"},
+      "queries": ["love me"],
+      "saved": {
+        "love me": {
+          "song": "Love Me",
+          "artist": "Justin Bieber",
+          "url": "spotify:track:love2",
+          "video_id": "love2"
+        }
+      },
       "action": "play",
       "track": "Love Me"
     },
@@ -67,9 +74,9 @@
       "action": "not_found"
     },
     {
-      "name": "weak but close match asks did you mean",
+      "name": "weak but close match asks which artist",
       "queries": ["kesar"],
-      "action": "ask_confirm",
+      "action": "ask_choice",
       "track": "Kesariya"
     }
   ],

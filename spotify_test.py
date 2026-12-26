@@ -212,7 +212,12 @@ def run_checks() -> int:
             liked=[],
             recent=[],
         )
-        saved = {str(key): str(value) for key, value in (case.get("saved") or {}).items()}
+        saved_songs = case.get("saved") or {}
+        memory = {"songs": {}, "last": ""}
+        if isinstance(saved_songs, dict):
+            for key, item in saved_songs.items():
+                if isinstance(item, dict):
+                    memory["songs"][str(key)] = item
         if case.get("liked"):
             print(f"  SKIP: {case.get('name')} (liked songs are off for now)")
             continue
@@ -220,7 +225,7 @@ def run_checks() -> int:
             [str(item) for item in case.get("queries") or []],
             source,
             commands,
-            saved_choices=saved,
+            memory=memory,
         )
         problems: list[str] = []
         if decision.action != case.get("action"):
@@ -499,6 +504,20 @@ def test_text(text: str, play: bool) -> int:
         print(f"Control: {result.intent} via {control.get('how')}")
         print(f"After: {control.get('after_label')}")
         return 0 if control.get("ok") else 1
+    if result.intent == "forget_song":
+        if not play:
+            print("Would forget the saved song.")
+            return 0
+        forgotten = connect_client().forget_last()
+        speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+        return 0
+    if result.intent == "wrong_song":
+        if not play:
+            print("Would clear the saved artist and ask again.")
+            return 0
+        play_result = connect_client().replay_after_wrong(speak=speak_or_print)
+        print(f"Wrong song replay: {play_result.get('action')} {play_result.get('title')}")
+        return 0
     if result.intent != "play":
         if result.reply:
             print(f"Reply: {result.reply}")
@@ -572,6 +591,16 @@ def test_microphone(seconds: float) -> int:
                 control = client.control(str(routed.intent))
                 print(f"Control: {routed.intent} via {control.get('how')}")
                 print(f"After: {control.get('after_label')}")
+                print()
+                continue
+            if routed.intent == "forget_song":
+                forgotten = client.forget_last()
+                speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+                print()
+                continue
+            if routed.intent == "wrong_song":
+                play_result = client.replay_after_wrong(speak=speak_or_print)
+                print(f"Wrong song replay: {play_result.get('action')} {play_result.get('title')}")
                 print()
                 continue
             if routed.intent != "play":

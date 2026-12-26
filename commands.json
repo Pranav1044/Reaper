@@ -108,7 +108,10 @@
     "ask_song": "Kaunsa gaana, sir?",
     "unsupported": "Sorry sir, yeh abhi nahi aata",
     "did_you_mean": "Did you mean {song} by {artist}?",
-    "which_song": "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}?",
+    "which_song": "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}? Ya artist ka naam bolo.",
+    "which_artist_one": "Kaunsa artist, sir? {song} by {artist}? Ya doosra artist ka naam bolo.",
+    "song_forgotten": "Theek hai sir, bhool gayi",
+    "song_wrong": "Theek hai sir, artist phir se poochti hoon",
     "playing": "Ji sir, abhi chalati hoon!",
     "search_opened": "Sir, search khol diya hai, aap play daba do",
     "not_found": "Sorry sir, yeh gaana nahi mila",
@@ -247,6 +250,32 @@
         "पुराना वाला गाना",
         "पुराने वाले गाना",
         "पहले वाला गाना"
+      ]
+    },
+    "wrong_song": {
+      "action": "wrong_song",
+      "phrases": [
+        "galat gaana",
+        "galat gana",
+        "wrong song",
+        "artist badlo",
+        "artist badal do",
+        "artist change",
+        "गलत गाना",
+        "आर्टिस्ट बदलो"
+      ]
+    },
+    "forget_song": {
+      "action": "forget_song",
+      "phrases": [
+        "ye gaana bhool jao",
+        "ye gana bhool jao",
+        "yeh gaana bhool jao",
+        "forget this song",
+        "forget the song",
+        "bhool jao",
+        "यह गाना भूल जाओ",
+        "ये गाना भूल जाओ"
       ]
     },
     "play": {

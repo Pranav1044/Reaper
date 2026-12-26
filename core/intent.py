@@ -134,7 +134,7 @@ def strip_fillers(text: str, commands: dict[str, Any]) -> str:
 def command_follows(remainder: str, commands: dict[str, Any]) -> bool:
     if not remainder:
         return False
-    for intent in (*CONTROL_ORDER, "play"):
+    for intent in (*CONTROL_ORDER, "wrong_song", "forget_song", "play"):
         if first_phrase(remainder, intent_phrases(commands, intent)):
             return True
         if intent in {"next", "previous"} and has_song_word(remainder, commands):
@@ -244,7 +244,7 @@ def route_text(
             ignored=True,
         )
 
-    for intent in ("pause", "resume", "stop"):
+    for intent in ("pause", "resume", "stop", "wrong_song", "forget_song"):
         phrase = first_phrase(remainder, intent_phrases(catalog, intent))
         if phrase:
             spec = intent_spec(catalog, intent)

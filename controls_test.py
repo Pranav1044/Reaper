@@ -12,7 +12,8 @@ from core.answer_listen import collect_answer_pcm, resolve_choice
 from core.config import ensure_local_config
 from core.intent import load_commands, log_route, play_song_queries, route_alternatives, route_text
 from core.media_session import current_session, session_label
-from core.song_match import SongDecision, Track, interpret_answer
+from core.song_match import SongDecision, Track, choose_song, interpret_answer
+from core.song_memory import empty_memory
 from skills.ytmusic_controls import player_buttons, player_status, press_player
 from core.playback import apply_control, planned_control
 from core.speech_to_text import transcribe_wav
@@ -419,6 +420,93 @@ def run_checks() -> int:
         failed += 1
         print(f"  FAIL: speech collector {heard_pcm}")
 
+    print("Checking song memory: first play asks, second play does not...")
+
+    class MemoryCatalog:
+        def search_tracks(self, query: str) -> list[Track]:
+            return [
+                Track(id="hope1", uri="https://music.youtube.com/watch?v=hope1", name="Hope", artists=["Xxtristanxo"]),
+                Track(id="hope2", uri="https://music.youtube.com/watch?v=hope2", name="Hope", artists=["Other Singer"]),
+            ]
+
+        def liked_track_ids(self) -> set[str]:
+            return set()
+
+        def recent_track_ids(self) -> set[str]:
+            return set()
+
+    catalog = MemoryCatalog()
+    memory = empty_memory()
+    first = choose_song(["hope"], catalog, commands, memory=memory)
+    if first.action != "ask_choice":
+        failed += 1
+        print(f"  FAIL: first play action was {first.action!r}")
+    else:
+        print("  PASS: first play asks which artist")
+    memory["songs"]["hope"] = {
+        "song": "Hope",
+        "artist": "Xxtristanxo",
+        "url": "https://music.youtube.com/watch?v=hope1",
+        "video_id": "hope1",
+    }
+    second = choose_song(["hope"], catalog, commands, memory=memory)
+    fuzzy = choose_song(["hop"], catalog, commands, memory=memory)
+    if second.action == "play" and second.track is not None and second.track.id == "hope1":
+        print("  PASS: second play uses the saved song without asking")
+    else:
+        failed += 1
+        print(f"  FAIL: second play action was {second.action!r}")
+    if fuzzy.action == "play" and fuzzy.track is not None and fuzzy.track.id == "hope1":
+        print("  PASS: hop matches the saved Hope song")
+    else:
+        failed += 1
+        print(f"  FAIL: fuzzy saved play action was {fuzzy.action!r}")
+
+    named = choose_song(["hope by other singer"], catalog, commands, memory=memory)
+    if named.action == "play" and named.track is not None and named.track.artist_label == "Other Singer":
+        print("  PASS: play song by artist uses that artist")
+    else:
+        failed += 1
+        print(f"  FAIL: named artist action was {named.action!r}")
+
+    close_memory = empty_memory()
+    close_memory["songs"] = {
+        "love story": {
+            "song": "Love Story",
+            "artist": "Taylor Swift",
+            "url": "https://music.youtube.com/watch?v=love1",
+            "video_id": "love1",
+        },
+        "love me": {
+            "song": "Love Me",
+            "artist": "Justin Bieber",
+            "url": "https://music.youtube.com/watch?v=love2",
+            "video_id": "love2",
+        },
+    }
+    close = choose_song(["love"], catalog, commands, memory=close_memory)
+    if close.action == "ask_choice":
+        print("  PASS: two close saved songs ask again")
+    else:
+        failed += 1
+        print(f"  FAIL: close saved songs action was {close.action!r}")
+
+    if route_text("Reaper galat gaana", commands).intent != "wrong_song":
+        failed += 1
+        print("  FAIL: galat gaana did not route to wrong_song")
+    else:
+        print("  PASS: galat gaana routes to wrong_song")
+    if route_text("Reaper artist badlo", commands).intent != "wrong_song":
+        failed += 1
+        print("  FAIL: artist badlo did not route to wrong_song")
+    else:
+        print("  PASS: artist badlo routes to wrong_song")
+    if route_text("Reaper ye gaana bhool jao", commands).intent != "forget_song":
+        failed += 1
+        print("  FAIL: ye gaana bhool jao did not route to forget_song")
+    else:
+        print("  PASS: ye gaana bhool jao routes to forget_song")
+
     print("Checking control replies...")
     replies = commands.get("replies") or {}
     for key in ("paused", "resumed", "next", "previous", "control_failed"):
@@ -561,6 +649,20 @@ def test_text(text: str, play: bool) -> int:
             print(f"Current session: {session_label()}")
             return 0
         return run_control(connect_client(), str(result.intent), commands, speak=True)
+    if result.intent == "forget_song":
+        if not play:
+            print("Would forget the saved song.")
+            return 0
+        forgotten = connect_client().forget_last()
+        speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+        return 0
+    if result.intent == "wrong_song":
+        if not play:
+            print("Would clear the saved artist and ask again.")
+            return 0
+        play_result = connect_client().replay_after_wrong(speak=speak_or_print)
+        print(f"Wrong song replay: {play_result.get('action')} {play_result.get('title')}")
+        return 0
     if result.intent != "play":
         if result.reply:
             print(f"Reply: {result.reply}")
@@ -622,6 +724,16 @@ def test_microphone(seconds: float) -> int:
                 continue
             if routed.intent in CONTROL_INTENTS:
                 run_control(client, str(routed.intent), commands, speak=True)
+                print()
+                continue
+            if routed.intent == "forget_song":
+                forgotten = client.forget_last()
+                speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+                print()
+                continue
+            if routed.intent == "wrong_song":
+                play_result = client.replay_after_wrong(speak=speak_or_print)
+                print(f"Wrong song replay: {play_result.get('action')} {play_result.get('title')}")
                 print()
                 continue
             if routed.intent != "play":

@@ -17,7 +17,7 @@ Do not put API keys, Spotify secrets, passwords, or other credentials in this fi
 | 7 | Playback controls | Built, waiting for laptop confirmation |
 | 8 | Silent auto-start | Not started |
 
-Current step: **Steps 1-6 passed**. **Step 7** is built and waiting for Pranav to confirm pause, resume, next, previous, and the which-one follow-up on the laptop. Do not start Step 8 until Pranav asks.
+Current step: **Steps 1-6 passed**. **Step 7** is built and waiting for Pranav to confirm pause, resume, next, previous, the which-one follow-up, and song memory on the laptop. Do not start Step 8 until Pranav asks.
 
 No current step builds the main app that listens continuously for `Reaper` with no keyboard input. Test scripts may still ask for Enter. Step 8 will build that continuous listener, with silent auto-start.
 
@@ -72,7 +72,12 @@ Step 4 passed on the laptop: the replies sounded cheerful and natural, and Reape
 - The song query comes from the speech alternatives after removing `Reaper` and the command words. A request may name the artist.
 - Search uses YouTube Music. The chosen watch URL is confirmed with YouTube oEmbed, then opened as `https://music.youtube.com/watch?v=...`.
 - Remix, mix, live, and cover versions are scored down. An exact or solo artist match is preferred, so the official song beats a remix or a collaboration when the artist was named.
-- If the match is unsure, Reaper asks which song, or asks "did you mean". Liked songs are unused for now.
+- If a song is not saved, Reaper asks which artist, even when one match looks likely. It offers up to 2 choices, or another artist name. Liked songs are unused for now.
+- After a successful open, the song, artist, and video link are saved in `cache/song_memory.json`. That file stays out of git.
+- The next request plays the saved song directly. Small speech mistakes such as `hop` for `hope` still match. Two close saved songs ask again.
+- `Play <song> by <artist>` plays that artist and updates the saved choice.
+- `Galat gaana` or `artist badlo` removes the saved choice and asks again. `Ye gaana bhool jao` deletes it.
+- If a saved link no longer works, Reaper searches again.
 - The 26 Dec 2026 YouTube Music experiment chose **5/5** songs:
   - Tum Hi Ho by Arijit Singh: `Tum Hi Ho` (Arijit Singh) `https://music.youtube.com/watch?v=fsiPzT50ZiM`
   - Kesariya by Arijit Singh: `Kesariya (From "Brahmastra")` (Arijit Singh) `https://music.youtube.com/watch?v=NJAv_7lHUIU`
@@ -213,9 +218,9 @@ python controls_test.py --live
 python controls_test.py
 ```
 
-`--check` runs the automated routing, control, and which-one answer cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which song, answer immediately with the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting.
+`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which artist, answer immediately with the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` asks again. `Reaper ye gaana bhool jao` deletes the saved song.
 
-Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing. The which-one answer works without Enter and without Reaper.
+Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing. The which-one answer works without Enter and without Reaper. The first play of an unsaved song asks, and the second play uses the saved choice.
 
 Step 7 is built. It has not been confirmed on the laptop yet.
 
@@ -233,14 +238,14 @@ Not started. When Pranav asks, Step 8 builds silent auto-start and the main app 
 - On 26 Dec 2026 the Spotify desktop experiment played **0/5**. It resumed the previous song instead of the search result. That path stays unused.
 - On this Cloud Agent VM, YouTube and YouTube Music often showed Google's unusual-traffic check, so playback, media keys, and a live Skip click could not be confirmed here.
 - The laptop capture log is not in this repository. The replay test uses `ad_replay_fixture.txt`, written from the capture evidence Pranav reported.
-- Step 7 still needs Pranav's laptop confirmation for pause, resume, next, previous, and the which-one follow-up.
+- Step 7 still needs Pranav's laptop confirmation for pause, resume, next, previous, the which-one follow-up, and song memory.
 - On this Cloud Agent VM, YouTube Music opened the Believer watch URL, but the song stayed paused on a loading page. Play, the media session, and the media key did not start playback here, so the live Step 7 check could not confirm pause, resume, next, or previous on this VM.
 - Step 8, silent auto-start and continuous Reaper listening with no keyboard input, is not built.
 - This Cloud Agent VM has no microphone, so the live which-one listen path could not be spoken here. The automated answer, retry, and 8-second silence checks did run.
 
 ## Not yet tested
 
-- Step 7 on the laptop: pause, resume, next, and previous by voice, and the which-one follow-up with no Enter and no Reaper.
+- Step 7 on the laptop: pause, resume, next, and previous by voice, the which-one follow-up with no Enter and no Reaper, and song memory.
 - Step 8 silent auto-start and continuous Reaper listening.
 - Spotify play, which stays off until Pranav has Premium.
 - Volume commands, app control, and chat mode.
@@ -316,6 +321,7 @@ Not started. When Pranav asks, Step 8 builds silent auto-start and the main app 
 - The answer may be the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. `Cancel` or `rehne do` cancels.
 - An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting.
 - Test scripts may still use Enter. The main app must not.
+- Unsaved songs ask which artist. A successful open saves the song, artist, and link. The next play uses that saved choice.
 - No new library was added.
 
 ### Step 8

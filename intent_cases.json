@@ -605,5 +605,17 @@
     ],
     "intent": null,
     "ignored": true
+  },
+  {
+    "text": "Reaper galat gaana",
+    "intent": "wrong_song"
+  },
+  {
+    "text": "Reaper artist badlo",
+    "intent": "wrong_song"
+  },
+  {
+    "text": "Reaper ye gaana bhool jao",
+    "intent": "forget_song"
   }
 ]
