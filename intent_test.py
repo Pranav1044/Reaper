@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from core.intent import RoutedCommand, load_commands, log_route, route_alternatives, route_text
-from core.speech_to_text import transcribe_wav
+from core.speech_to_text import LANGUAGES, transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
 
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "intent_test.wav"
@@ -59,6 +59,27 @@ def load_cases() -> list[dict]:
     return data
 
 
+def case_results(alternatives: list[str]) -> dict[str, list[dict[str, str]]]:
+    results: dict[str, list[dict[str, str]]] = {language: [] for language in LANGUAGES}
+    for text in alternatives:
+        language = "hi-IN" if any("\u0900" <= char <= "\u097f" for char in text) else "en-IN"
+        results[language].append({"transcript": text})
+    return results
+
+
+def case_label(case: dict) -> str:
+    if case.get("text"):
+        return str(case["text"])
+    alternatives = case.get("alternatives") or []
+    return " | ".join(str(item) for item in alternatives)
+
+
+def route_case(case: dict, commands: dict) -> RoutedCommand:
+    if case.get("alternatives"):
+        return route_alternatives(case_results([str(item) for item in case["alternatives"]]), commands)
+    return route_text(str(case["text"]), commands)
+
+
 def case_matches(result: RoutedCommand, case: dict) -> list[str]:
     problems: list[str] = []
     expected_intent = case.get("intent")
@@ -93,10 +114,10 @@ def run_pair_checks() -> int:
 
     print("Checking automated routing cases...")
     for case in load_cases():
-        result = route_text(str(case["text"]), commands)
+        result = route_case(case, commands)
         problems = case_matches(result, case)
         status = "PASS" if not problems else "FAIL"
-        print(f"  {status}: {case['text']!r} -> {result.intent}")
+        print(f"  {status}: {case_label(case)!r} -> {result.intent}")
         if problems:
             failed += 1
             for problem in problems:

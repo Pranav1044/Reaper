@@ -7,10 +7,16 @@
     "report",
     "repeat",
     "kripa",
-    "kripya"
+    "kripya",
+    "रिपेयर",
+    "रिप",
+    "रिपोर्ट",
+    "कृपा",
+    "कृपया"
   ],
   "fillers": [
     "aisa karo",
+    "ऐसा करो",
     "zara",
     "please",
     "yaar",
@@ -18,8 +24,13 @@
     "meri",
     "koi",
     "wala",
+    "wale",
     "wali",
+    "वाला",
+    "वाले",
+    "वाली",
     "do",
+    "दो",
     "na",
     "ji",
     "sir"
@@ -44,7 +55,10 @@
         "gana rok do",
         "song roko",
         "गाना रोको",
-        "गाना रोक दो"
+        "गाना रोक दो",
+        "पॉज द सॉन्ग",
+        "पॉज सॉन्ग",
+        "पॉज"
       ]
     },
     "resume": {
@@ -90,7 +104,8 @@
         "next",
         "naya",
         "dusra",
-        "doosra"
+        "doosra",
+        "नेक्स्ट"
       ],
       "phrases": [
         "next song",
@@ -107,7 +122,10 @@
         "koi aur gana",
         "अगला गाना",
         "नया गाना",
-        "दूसरा गाना"
+        "दूसरा गाना",
+        "प्ले नेक्स्ट सॉन्ग",
+        "नेक्स्ट सॉन्ग",
+        "नेक्स्ट गाना"
       ]
     },
     "previous": {
@@ -116,6 +134,13 @@
         "pehle wala",
         "purane wala",
         "purana wala",
+        "purane wale",
+        "purana wale",
+        "पुराने वाला",
+        "पुराना वाला",
+        "पुराने वाले",
+        "पुराना वाले",
+        "पहले वाला",
         "पिछला",
         "pichhla",
         "pichla",
@@ -136,7 +161,13 @@
         "purane wala gana",
         "purana wala gaana",
         "purana wala gana",
-        "पिछला गाना"
+        "purane wale gaana",
+        "purane wale gana",
+        "पिछला गाना",
+        "पुराने वाला गाना",
+        "पुराना वाला गाना",
+        "पुराने वाले गाना",
+        "पहले वाला गाना"
       ]
     },
     "play": {
