@@ -15,7 +15,14 @@ from core.media_session import current_session, session_label
 from core.song_match import Track, choose_song
 from core.speech_to_text import transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
-from skills.ad_watch import auto_skip_enabled, is_skip_button, looks_like_ad, start_watching, stop_watching
+from skills.ad_watch import (
+    auto_skip_enabled,
+    browser_buttons,
+    is_skip_button,
+    looks_like_ad,
+    start_watching,
+    stop_watching,
+)
 from skills.spotify import SpotifyClient, SpotifyError, music_service
 from skills.ytmusic import YouTubeMusicError
 
@@ -358,6 +365,33 @@ def run_controls() -> int:
     return 0 if failed == 0 else 1
 
 
+def run_ad_buttons() -> int:
+    print("Ad button diagnostic: browser window title and the button names Windows can see.")
+    found = browser_buttons()
+    title = str(found.get("title") or "")
+    buttons = [str(name) for name in found.get("buttons") or []]
+    names = [str(name) for name in found.get("names") or []]
+    print(f"Window: {title or '(no YouTube Music browser window)'}")
+    if buttons:
+        print("Buttons: " + ", ".join(buttons))
+    else:
+        print("Buttons: (none)")
+    skip_names = [name for name in names if "skip" in name.lower()]
+    if skip_names:
+        print("Skip names: " + ", ".join(skip_names))
+    else:
+        print("Skip names: (none)")
+    if not title:
+        print("FAIL: no YouTube Music browser window was visible.")
+        return 1
+    page_buttons = {"Play", "Pause", "Skip", "Skip ad", "Skip ads", "Previous", "Next"}
+    if not any(name in page_buttons or name.lower().startswith("skip") for name in buttons + names):
+        print("The browser window is visible, but no YouTube Music player button was listed.")
+        return 1
+    print("PASS: Windows can see YouTube Music player buttons in this browser window.")
+    return 0
+
+
 def run_ad_watch(seconds: float) -> int:
     client = connect_client()
     print("Ad watch test: play one song and watch YouTube Music for a real ad.")
@@ -516,6 +550,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--controls", action="store_true", help="Test media keys with YouTube Music.")
     parser.add_argument("--ads", action="store_true", help="Play one song and watch for a real YouTube Music ad.")
     parser.add_argument("--ad-seconds", type=float, default=180.0, help="How long --ads watches for an ad.")
+    parser.add_argument(
+        "--ad-buttons",
+        action="store_true",
+        help="List the browser window title and button names Windows can see.",
+    )
     parser.add_argument("--no-open", action="store_true", help="With --experiment, do not open the browser.")
     parser.add_argument("--text", help="Route one typed phrase. Add --play to open YouTube Music.")
     parser.add_argument("--play", action="store_true", help="With --text, play the song or send a media key.")
@@ -538,6 +577,8 @@ def main() -> int:
         return run_controls()
     if args.ads:
         return run_ad_watch(args.ad_seconds)
+    if args.ad_buttons:
+        return run_ad_buttons()
     if args.text:
         return test_text(args.text, play=args.play)
     if args.seconds <= 0:
