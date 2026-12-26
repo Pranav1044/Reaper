@@ -34,8 +34,13 @@
     "models/vosk-model-small-en-us-0.15",
     "models/vosk-model-small-hi-0.22"
   ],
+  "music_service": "ytmusic",
+  "auto_skip_ads": true,
+  "spotify_use_web_api": false,
   "spotify_client_id": "",
   "spotify_client_secret": "",
   "spotify_redirect_uri": "http://127.0.0.1:8888/callback",
+  "spotify_market": "IN",
+  "spotify_cache": ".spotify_cache",
   "log_file": "logs/reaper.log"
 }

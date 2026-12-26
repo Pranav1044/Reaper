@@ -371,6 +371,25 @@ def route_alternatives(
     return chosen
 
 
+def play_song_queries(
+    result: RoutedCommand,
+    commands: dict[str, Any] | None = None,
+) -> list[str]:
+    """Collect every play song query from the kept speech alternatives."""
+    catalog = commands or load_commands()
+    queries: list[str] = []
+    texts = list(result.alternatives) or ([result.transcript] if result.transcript else [])
+    for text in texts:
+        routed = route_text(text, catalog)
+        query = routed.song_query.strip()
+        if routed.intent == "play" and query and query not in queries:
+            queries.append(query)
+    chosen = result.song_query.strip()
+    if result.intent == "play" and chosen and chosen not in queries:
+        queries.append(chosen)
+    return queries
+
+
 def log_route(result: RoutedCommand, config: dict[str, Any] | None = None) -> Path:
     settings = config or load_config()
     log_name = str(settings.get("log_file") or "logs/reaper.log")

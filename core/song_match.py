@@ -1,0 +1,428 @@
+"""Choose a Spotify track from speech alternatives without guessing silently."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any, Protocol
+
+from core.config import PROJECT_ROOT
+from core.intent import contains_phrase, load_commands, normalize, word_list
+
+STRONG_SCORE = 0.84
+GOOD_SCORE = 0.70
+ASK_SCORE = 0.55
+CLEAR_GAP = 0.08
+CHOICES_PATH = PROJECT_ROOT / "cache" / "song_choices.json"
+VERSION_WORDS = (
+    "remix",
+    "mix",
+    "live",
+    "cover",
+    "karaoke",
+    "instrumental",
+    "acoustic",
+    "slowed",
+    "reverb",
+    "nightcore",
+    "sped up",
+    "speed up",
+    "unplugged",
+    "lofi",
+    "lo-fi",
+)
+
+
+@dataclass
+class Track:
+    id: str
+    uri: str
+    name: str
+    artists: list[str]
+
+    @property
+    def artist_label(self) -> str:
+        return ", ".join(self.artists) if self.artists else "unknown artist"
+
+
+@dataclass
+class SongGuess:
+    query: str
+    song: str
+    artist: str
+
+
+@dataclass
+class ScoredTrack:
+    track: Track
+    score: float
+    song_score: float
+    artist_score: float
+    guess: SongGuess
+
+
+@dataclass
+class SongDecision:
+    action: str
+    track: Track | None = None
+    options: list[Track] = field(default_factory=list)
+    reply: str = ""
+    reason: str = ""
+    guesses: list[SongGuess] = field(default_factory=list)
+    ranked: list[ScoredTrack] = field(default_factory=list)
+
+
+class TrackSource(Protocol):
+    def search_tracks(self, query: str) -> list[Track]:
+        ...
+
+    def liked_track_ids(self) -> set[str]:
+        ...
+
+    def recent_track_ids(self) -> set[str]:
+        ...
+
+
+def reply_template(commands: dict[str, Any], key: str, fallback: str) -> str:
+    replies = commands.get("replies") or {}
+    return str(replies.get(key) or fallback)
+
+
+def split_song_artist(query: str, commands: dict[str, Any] | None = None) -> SongGuess:
+    catalog = commands or load_commands()
+    cleaned = normalize(query)
+    for separator in word_list(catalog, "artist_separators"):
+        needle = f" {separator} "
+        padded = f" {cleaned} "
+        position = padded.find(needle)
+        if position < 0:
+            continue
+        song = padded[:position].strip()
+        artist = padded[position + len(needle) :].strip()
+        if song and artist:
+            return SongGuess(query=cleaned, song=song, artist=artist)
+    return SongGuess(query=cleaned, song=cleaned, artist="")
+
+
+def name_variants(name: str) -> list[str]:
+    variants = [name]
+    for separator in ("(", "[", " - ", " – ", "|"):
+        if separator in name:
+            head = name.split(separator, 1)[0].strip()
+            if head:
+                variants.append(head)
+    unique: list[str] = []
+    for item in variants:
+        normalized = normalize(item)
+        if normalized and normalized not in unique:
+            unique.append(normalized)
+    return unique
+
+
+def similarity(left: str, right: str) -> float:
+    first = normalize(left)
+    second = normalize(right)
+    if not first or not second:
+        return 0.0
+    if first == second:
+        return 1.0
+    ratio = SequenceMatcher(None, first, second).ratio()
+    shorter, longer = (first, second) if len(first) <= len(second) else (second, first)
+    if len(shorter) >= 4 and f" {shorter} " in f" {longer} ":
+        return max(ratio, 0.88)
+    return ratio
+
+
+def best_name_score(heard: str, candidate: str) -> float:
+    return max((similarity(heard, variant) for variant in name_variants(candidate)), default=0.0)
+
+
+def version_penalty(guess: SongGuess, track: Track) -> float:
+    heard = f" {normalize(guess.song)} {normalize(guess.artist)} {normalize(guess.query)} "
+    title = f" {normalize(track.name)} "
+    for word in VERSION_WORDS:
+        needle = f" {normalize(word)} "
+        if needle in title and needle not in heard:
+            return 0.22
+    return 0.0
+
+
+def score_track(guess: SongGuess, track: Track) -> ScoredTrack:
+    song_score = best_name_score(guess.song, track.name)
+    if guess.artist:
+        artist_score = max(
+            (best_name_score(guess.artist, artist) for artist in track.artists),
+            default=0.0,
+        )
+        score = (0.7 * song_score) + (0.3 * artist_score)
+        if artist_score < 0.55:
+            score *= 0.75
+    else:
+        artist_score = 0.0
+        score = song_score
+        combined = f"{track.name} {track.artist_label}"
+        score = max(score, similarity(guess.song, combined) * 0.96)
+    score = max(0.0, score - version_penalty(guess, track))
+    return ScoredTrack(
+        track=track,
+        score=score,
+        song_score=song_score,
+        artist_score=artist_score,
+        guess=guess,
+    )
+
+
+def search_query(guess: SongGuess) -> str:
+    if guess.artist:
+        return f"track:{guess.song} artist:{guess.artist}"
+    return guess.song
+
+
+def load_saved_choices(path: Path | None = None) -> dict[str, str]:
+    target = path or CHOICES_PATH
+    if not target.exists():
+        return {}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {normalize(str(key)): str(value) for key, value in data.items() if key and value}
+
+
+def save_choice(query: str, track_id: str, path: Path | None = None) -> None:
+    target = path or CHOICES_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    choices = load_saved_choices(target)
+    choices[normalize(query)] = track_id
+    target.write_text(json.dumps(choices, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def distinct_songs(ranked: list[ScoredTrack]) -> list[ScoredTrack]:
+    chosen: list[ScoredTrack] = []
+    seen: set[str] = set()
+    for item in ranked:
+        key = normalize(item.track.name) + "|" + normalize(item.track.artist_label)
+        if key in seen:
+            continue
+        seen.add(key)
+        chosen.append(item)
+    return chosen
+
+
+def preferred_match(
+    ranked: list[ScoredTrack],
+    liked_ids: set[str],
+    recent_ids: set[str],
+    saved_ids: set[str],
+) -> ScoredTrack | None:
+    preferred = [
+        item
+        for item in distinct_songs(ranked)
+        if item.score >= GOOD_SCORE
+        and (
+            item.track.id in liked_ids
+            or item.track.id in recent_ids
+            or item.track.id in saved_ids
+        )
+    ]
+    if len(preferred) == 1:
+        return preferred[0]
+    return None
+
+
+def decide_from_ranked(
+    ranked: list[ScoredTrack],
+    guesses: list[SongGuess],
+    commands: dict[str, Any],
+    liked_ids: set[str] | None = None,
+    recent_ids: set[str] | None = None,
+    saved_ids: set[str] | None = None,
+) -> SongDecision:
+    liked = liked_ids or set()
+    recent = recent_ids or set()
+    saved = saved_ids or set()
+    songs = distinct_songs(ranked)
+    if not songs or songs[0].score < ASK_SCORE:
+        return SongDecision(
+            action="not_found",
+            reply=reply_template(commands, "not_found", "Sorry sir, yeh gaana nahi mila"),
+            reason="no close Spotify match",
+            guesses=guesses,
+            ranked=ranked,
+        )
+
+    preferred = preferred_match(ranked, liked, recent, saved)
+    if preferred is not None:
+        return SongDecision(
+            action="play",
+            track=preferred.track,
+            options=[item.track for item in songs],
+            reason="preferred liked, recent, or saved song",
+            guesses=guesses,
+            ranked=ranked,
+        )
+
+    good = [item for item in songs if item.score >= GOOD_SCORE]
+    if len(good) >= 2:
+        first, second = good[0], good[1]
+        named_artist = normalize(first.guess.artist)
+        exact_artist = (
+            first.song_score >= 0.99
+            and first.artist_score >= 0.95
+            and (first.artist_score - second.artist_score) >= 0.1
+        )
+        solo_artist = bool(named_artist) and (
+            first.song_score >= 0.99
+            and normalize(first.track.artist_label) == named_artist
+            and normalize(second.track.artist_label) != named_artist
+        )
+        if first.score >= STRONG_SCORE and (
+            (first.score - second.score) >= CLEAR_GAP or exact_artist or solo_artist
+        ):
+            return SongDecision(
+                action="play",
+                track=first.track,
+                options=[item.track for item in songs],
+                reason="one strong match",
+                guesses=guesses,
+                ranked=ranked,
+            )
+        reply = reply_template(
+            commands,
+            "which_song",
+            "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}?",
+        ).format(
+            first_song=first.track.name,
+            first_artist=first.track.artist_label,
+            second_song=second.track.name,
+            second_artist=second.track.artist_label,
+        )
+        return SongDecision(
+            action="ask_choice",
+            track=first.track,
+            options=[first.track, second.track],
+            reply=reply,
+            reason="two song names both matched",
+            guesses=guesses,
+            ranked=ranked,
+        )
+
+    best = songs[0]
+    if best.score >= STRONG_SCORE:
+        return SongDecision(
+            action="play",
+            track=best.track,
+            options=[item.track for item in songs],
+            reason="strong match",
+            guesses=guesses,
+            ranked=ranked,
+        )
+
+    reply = reply_template(
+        commands,
+        "did_you_mean",
+        "Did you mean {song} by {artist}?",
+    ).format(song=best.track.name, artist=best.track.artist_label)
+    return SongDecision(
+        action="ask_confirm",
+        track=best.track,
+        options=[item.track for item in songs],
+        reply=reply,
+        reason="match was not strong enough to play silently",
+        guesses=guesses,
+        ranked=ranked,
+    )
+
+
+def choose_song(
+    queries: list[str],
+    source: TrackSource,
+    commands: dict[str, Any] | None = None,
+    saved_choices: dict[str, str] | None = None,
+) -> SongDecision:
+    catalog = commands or load_commands()
+    guesses = [split_song_artist(query, catalog) for query in queries if normalize(query)]
+    if not guesses:
+        return SongDecision(
+            action="not_found",
+            reply=reply_template(catalog, "ask_song", "Kaunsa gaana, sir?"),
+            reason="no song query",
+        )
+
+    best_by_id: dict[str, ScoredTrack] = {}
+    for guess in guesses:
+        results = list(source.search_tracks(search_query(guess)))
+        if guess.artist:
+            results.extend(source.search_tracks(guess.query))
+        for track in results:
+            scored = score_track(guess, track)
+            current = best_by_id.get(track.id)
+            if current is None or scored.score > current.score:
+                best_by_id[track.id] = scored
+
+    ranked = sorted(best_by_id.values(), key=lambda item: item.score, reverse=True)
+    saved_ids: set[str] = set()
+    remembered = saved_choices if saved_choices is not None else load_saved_choices()
+    for guess in guesses:
+        track_id = remembered.get(normalize(guess.query)) or remembered.get(normalize(guess.song))
+        if track_id:
+            saved_ids.add(track_id)
+
+    try:
+        liked_ids = source.liked_track_ids()
+    except Exception:
+        liked_ids = set()
+    try:
+        recent_ids = source.recent_track_ids()
+    except Exception:
+        recent_ids = set()
+
+    return decide_from_ranked(
+        ranked,
+        guesses,
+        catalog,
+        liked_ids=liked_ids,
+        recent_ids=recent_ids,
+        saved_ids=saved_ids,
+    )
+
+
+def phrase_hit(text: str, phrases: list[str]) -> bool:
+    normalized = normalize(text)
+    return any(contains_phrase(normalized, normalize(phrase)) for phrase in phrases)
+
+
+def interpret_answer(
+    transcripts: list[str],
+    decision: SongDecision,
+    commands: dict[str, Any] | None = None,
+) -> str | Track | None:
+    """Return yes, no, a chosen track, or None if the answer is unclear."""
+    catalog = commands or load_commands()
+    texts = [normalize(item) for item in transcripts if normalize(item)]
+    if not texts:
+        return None
+
+    if decision.action == "ask_choice" and len(decision.options) >= 2:
+        first, second = decision.options[0], decision.options[1]
+        for text in texts:
+            if phrase_hit(text, word_list(catalog, "choice_first")):
+                return first
+            if phrase_hit(text, word_list(catalog, "choice_second")):
+                return second
+            for track in (first, second):
+                if any(contains_phrase(text, normalize(artist)) for artist in track.artists):
+                    return track
+                if contains_phrase(text, normalize(track.name)):
+                    return track
+
+    for text in texts:
+        if phrase_hit(text, word_list(catalog, "confirm_no")):
+            return "no"
+        if phrase_hit(text, word_list(catalog, "confirm_yes")):
+            return "yes"
+    return None

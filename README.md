@@ -66,6 +66,22 @@ This step needs internet for speech recognition. The command phrases, fillers, w
 
 A pass is English and Hinglish phrases reaching the same action. Next, previous, pause, and resume win over play. A play command with no song asks `Kaunsa gaana, sir?`. A command with no wake word is ignored.
 
+## Step 6: play a song on YouTube Music
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy config.example.json config.json
+python spotify_test.py --check
+python spotify_test.py
+```
+
+`music_service` stays `ytmusic` in `config.json`. Change it to `spotify` only when you want Spotify. `auto_skip_ads` stays `true` unless you turn ad skip off. Play does not need a Spotify or Google password.
+
+`python spotify_test.py --check` runs the automated checks. `python spotify_test.py --experiment` finds a YouTube Music song for 5 songs, prints the chosen song, artist, and watch URL, and opens each URL in the default browser. `python spotify_test.py --controls` tests pause, resume, next, and previous with YouTube Music. `python spotify_test.py --ads` plays one song and watches for a real ad. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper, such as `Reaper play song Liggi` or `Reaper Liggi gaana chalao`. If no song is named, Reaper asks `Kaunsa gaana, sir?`. If the match is unsure, Reaper asks which song. Reaper opens the matching YouTube Music watch URL. When an ad starts, Reaper says `Abhi ad chal raha hai` once and presses YouTube's Skip button when it appears. Unskippable ads play fully. Pause, resume, next, and previous use Windows media keys. Say `Reaper stop` or press Ctrl+C to stop.
+
+A pass is the requested song opening on YouTube Music in the default browser, the media keys working with that playback, and a skippable ad being skipped only with YouTube's own Skip button.
+
 
 
 

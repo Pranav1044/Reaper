@@ -13,17 +13,19 @@ Do not put API keys, Spotify secrets, or other credentials in this file.
 | 3 | Speech to text | Passed |
 | 4 | Voice replies | Passed |
 | 5 | Intent routing | Passed |
-| 6 | Spotify search and play | Not started |
-| 7 | Playback controls | Not started |
+| 6 | Song play | In progress, YouTube Music watch URL |
+| 7 | Playback controls | In progress, media keys only |
 | 8 | Silent auto-start | Not started |
 
-Current step: **5 passed**. Do not start Step 6 until Pranav asks for it.
+Current step: **6 in progress**. Play song opens a matching YouTube Music watch URL in the default browser. `music_service` is `ytmusic`. `auto_skip_ads` is on. Spotify stays off until Pranav asks to switch. Wait for Pranav to confirm the YouTube Music play and ad-skip test before treating Step 6 as passed.
 
 Repository: https://github.com/Pranav1044/Reaper
 
 Latest Step 5 branch: `cursor/reaper-step5-intent-routing-5e61`
 
 Step 5 pull request: https://github.com/Pranav1044/Reaper/pull/6
+
+Latest Step 6 branch: `cursor/reaper-step6-spotify-play-3e3f`
 
 ## How to run and test
 
@@ -88,6 +90,22 @@ python intent_test.py
 
 Pass: English and Hinglish phrases reach the same action.
 
+### Step 6
+
+```powershell
+git fetch origin
+git checkout cursor/reaper-step6-spotify-play-3e3f
+git pull origin cursor/reaper-step6-spotify-play-3e3f
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python spotify_test.py --check
+python spotify_test.py
+```
+
+`--check` runs the automated matching cases, including `Kaunsa gaana, sir?`, ask-if-unsure, and Skip-button matching. It does not need Spotify keys, a Spotify login, or a Google login. `python spotify_test.py --experiment` finds a YouTube Music song for the same 5 songs and opens each `music.youtube.com/watch` URL in the default browser. The test prints the chosen song, artist, and URL. `python spotify_test.py --controls` opens one song and sends pause, resume, next, and previous. `python spotify_test.py --ads` plays one song and watches for a real YouTube Music ad. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper. Say `Reaper stop` to stop watching.
+
+Pass: the requested song opens on YouTube Music in the default browser, on the matching watch URL. Pause, resume, next, and previous work with that playback. When an ad starts, Reaper says `Abhi ad chal raha hai` once, then presses YouTube's Skip button when it appears, without moving the mouse or taking keyboard focus.
+
 ## Known problems
 
 - Speech recognition often mishears the wake word as repair, rip, ripa, report, repeat, kripa, or kripya, and the Hindi forms रिपेयर, रिप, रिपोर्ट, कृपा, and कृपया.
@@ -95,6 +113,10 @@ Pass: English and Hinglish phrases reach the same action.
 - Gemini TTS can hang or take longer than 2 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
 - The PRD diagram image is referenced by `docs/PRD.md` and is not in this repository.
 - Spotify Premium is still an open question. The Web API play plan needs Premium.
+- On 26 Dec 2026 the 5-song Spotify desktop experiment played **0/5**. It resumed the previous song instead of the search result.
+- YouTube autoplay in the default browser depends on that browser's autoplay setting. The test opens the watch URL.
+- On 26 Dec 2026 this Cloud Agent VM could choose YouTube Music songs, but Edge opened Google's unusual-traffic check instead of the watch page. Playback and media keys could not be confirmed on that VM. The laptop test still needs to confirm play and the media keys.
+- On 26 Dec 2026 the ad-skip test on this Cloud Agent VM opened the Believer watch URL, but the YouTube Music player stayed idle at 0:00. No real ad appeared, so Skip could not be tested on a live ad here. The laptop test still needs a real ad.
 
 ## Decisions
 
@@ -156,20 +178,31 @@ Pass: English and Hinglish phrases reach the same action.
 - Automated cases live in `intent_cases.json`, including the sentences and alternatives from the failed Step 5 laptop test.
 - Step 5 does not search or play Spotify.
 
-### Song selection design for Step 6
+### Step 6
 
-Do not build this until Step 6 is requested.
-
-- Remove `Reaper` and the command words, such as `gana chalao`, then split the rest into song and artist.
-- Search Spotify with each speech alternative and fuzzy-match the results against what was heard.
-- Never pick a song just because it was the first speech alternative.
-- If the match is strong, play it. If not, ask `Did you mean <song> by <artist>?` and accept `haan` or `nahi`.
-- Never guess silently.
-- If two different song names from the alternatives both have good Spotify matches, ask which one, with artist names.
-- Accept `first` or `second`, `pehla` or `doosra`, or the artist name as the answer.
-- Skip the question only if one song is clearly preferred: it is in liked songs, recent songs, or a saved earlier choice.
-- If Pranav says `nahi` or `wrong song` after playback starts, play the next candidate and remember the correction.
+- Pranav does not have Spotify Premium, so play uses YouTube Music for now.
+- `config.json` has `"music_service": "ytmusic"`. Later, `"music_service": "spotify"` is the only switch needed to use Spotify. Do not switch until Pranav asks.
+- The Spotify Web API client stays in `skills/spotify_api.py`. The desktop UI automation module stays in `skills/spotify_desktop.py`. Both stay unused while `music_service` is `ytmusic`.
+- Play song finds the matching YouTube Music song and opens `https://music.youtube.com/watch?v=...` in the default browser. No new library was added. Search uses YouTube Music's public web search, and the watch URL is confirmed with YouTube oEmbed.
+- After play, Reaper watches the YouTube Music window about once a second while music is playing, including later songs. When an ad starts, it says `Abhi ad chal raha hai` once per ad break. As soon as YouTube's own Skip button appears, it presses that button and clicks nothing else. It does not block, mute, speed up, or seek through ads. Unskippable ads play fully.
+- The Skip press uses Windows UI Automation with focus stealing turned off, so it does not move the mouse. `comtypes` and `pywin32` were already in the project. No new library was added.
+- `"auto_skip_ads": true` in `config.json` turns this on. Set it to `false` to leave ads alone.
+- Watching stops when music stops or when Pranav says `Reaper stop`.
+- If play has no song name, the reply is `Kaunsa gaana, sir?`.
+- If the match is unsure, Reaper asks which song or did you mean. Liked songs are unused for now.
+- Pause, resume, next, and previous use Windows media keys.
+- Reaper never asks for or stores a Spotify or Google password.
+- Remove `Reaper` and the command words, then use the song query from the speech alternatives.
 - A song request may name the artist.
+- Automated matching cases live in `spotify_cases.json`.
+- The 26 Dec 2026 YouTube Music experiment chose **5/5** songs:
+  - Tum Hi Ho by Arijit Singh: `Tum Hi Ho` (Arijit Singh) `https://music.youtube.com/watch?v=fsiPzT50ZiM`
+  - Kesariya by Arijit Singh: `Kesariya (From "Brahmastra")` (Arijit Singh) `https://music.youtube.com/watch?v=NJAv_7lHUIU`
+  - Blinding Lights by The Weeknd: `Blinding Lights` (The Weeknd) `https://music.youtube.com/watch?v=J7p4bzqLvCw`
+  - Shape of You by Ed Sheeran: `Shape of You` (Ed Sheeran) `https://music.youtube.com/watch?v=xTvyyoF_LZY`
+  - Believer by Imagine Dragons: `Believer` (Imagine Dragons) `https://music.youtube.com/watch?v=Kx7B-XvmFtE`
+- On that same VM, Edge opened the watch URLs and Google showed an unusual-traffic check, so the songs did not start and the media key test could not confirm pause, resume, next, or previous.
+- The 26 Dec 2026 ad-skip check on this VM confirmed Skip-button matching, and a background UI Automation press changed the YouTube Music page without moving the mouse or taking keyboard focus. The live ad test saw **0** ads because the player never started.
 
 ### Future ideas
 

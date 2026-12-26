@@ -37,9 +37,45 @@
   ],
   "song_words": ["gaana", "gana", "gane", "song", "songs", "गाना", "गाने", "गीत"],
   "play_song_prefixes": ["play song", "play the song", "put on"],
+  "artist_separators": ["by", "from", "artist"],
+  "confirm_yes": [
+    "haan",
+    "han",
+    "ha",
+    "yes",
+    "yeah",
+    "theek",
+    "theek hai",
+    "sahi",
+    "ok",
+    "okay",
+    "हाँ",
+    "हां",
+    "जी हाँ",
+    "जी हां"
+  ],
+  "confirm_no": [
+    "nahi",
+    "nahin",
+    "no",
+    "galat",
+    "galat gaana",
+    "wrong",
+    "wrong song",
+    "नहीं",
+    "गलत",
+    "गलत गाना"
+  ],
+  "choice_first": ["first", "pehla", "pehle", "one", "1", "पहला", "पहले"],
+  "choice_second": ["second", "doosra", "dusra", "two", "2", "दूसरा"],
   "replies": {
     "ask_song": "Kaunsa gaana, sir?",
-    "unsupported": "Sorry sir, yeh abhi nahi aata"
+    "unsupported": "Sorry sir, yeh abhi nahi aata",
+    "did_you_mean": "Did you mean {song} by {artist}?",
+    "which_song": "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}?",
+    "playing": "Ji sir, abhi chalati hoon!",
+    "search_opened": "Sir, search khol diya hai, aap play daba do",
+    "not_found": "Sorry sir, yeh gaana nahi mila"
   },
   "intents": {
     "pause": {
