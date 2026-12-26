@@ -110,6 +110,9 @@ class SpotifyClient:
         confirmed = self.ytmusic.confirm_track(track)
         if open_browser:
             self.ytmusic.open_track(track)
+            from skills.ad_watch import start_watching
+
+            start_watching(self.config)
         return {
             "query": query or track.name,
             "action": "play",

@@ -15,6 +15,7 @@ from core.media_session import current_session, session_label
 from core.song_match import Track, choose_song
 from core.speech_to_text import transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
+from skills.ad_watch import auto_skip_enabled, is_skip_button, looks_like_ad, start_watching, stop_watching
 from skills.spotify import SpotifyClient, SpotifyError, music_service
 from skills.ytmusic import YouTubeMusicError
 
@@ -124,6 +125,33 @@ def run_checks() -> int:
     else:
         print("  PASS: music_service is ytmusic")
 
+    print("Checking auto_skip_ads and Skip button matching...")
+    if not auto_skip_enabled(settings):
+        failed += 1
+        print("  FAIL: auto_skip_ads is off in the default config")
+    else:
+        print("  PASS: auto_skip_ads is on")
+    skip_cases = (
+        ("Skip ad", True, True),
+        ("Skip ads", True, True),
+        ("Skip", True, True),
+        ("Skip", False, False),
+        ("Skip navigation", True, False),
+        ("Skip ads with Premium", True, False),
+    )
+    for name, ad_active, expected in skip_cases:
+        got = is_skip_button(name, ad_active)
+        if got != expected:
+            failed += 1
+            print(f"  FAIL: {name!r} ad={ad_active} -> {got}, expected {expected}")
+        else:
+            print(f"  PASS: {name!r} ad={ad_active}")
+    if looks_like_ad("Sponsored") or looks_like_ad("Skip ads with Premium"):
+        failed += 1
+        print("  FAIL: a non-ad label was treated as an ad")
+    else:
+        print("  PASS: Sponsored and Premium upsell are not treated as ads")
+
     print("Checking Step 5 routing still extracts play queries...")
     english = route_text("Reaper play song Liggi", commands)
     hinglish = route_text("Reaper Liggi gaana chalao", commands)
@@ -187,7 +215,10 @@ def connect_client() -> SpotifyClient:
     else:
         print("music_service is ytmusic. Play opens a YouTube Music watch URL in the default browser.")
         print("No Spotify or Google password is requested or stored.")
-        print("Ads are left as YouTube Music shows them.")
+        if auto_skip_enabled(settings):
+            print("auto_skip_ads is on. Reaper will press YouTube's Skip button when it appears.")
+        else:
+            print("auto_skip_ads is off. Ads play as YouTube Music shows them.")
     return client
 
 
@@ -327,6 +358,45 @@ def run_controls() -> int:
     return 0 if failed == 0 else 1
 
 
+def run_ad_watch(seconds: float) -> int:
+    client = connect_client()
+    print("Ad watch test: play one song and watch YouTube Music for a real ad.")
+    result = client.play_query("Believer by Imagine Dragons", open_browser=True)
+    print_choice("Believer", "Imagine Dragons", result)
+    if result.get("action") != "play":
+        print("FAIL: could not open a YouTube Music song for the ad test.")
+        return 1
+    watcher = start_watching(speak=True)
+    if watcher is None:
+        print("FAIL: auto_skip_ads is off, so the ad watcher did not start.")
+        return 1
+    deadline = time.time() + max(seconds, 1.0)
+    try:
+        while time.time() < deadline:
+            if watcher.ads_seen and (watcher.skips_clicked or not watcher.ad_announced):
+                break
+            if watcher.stop_event.is_set() and watcher.ads_seen == 0:
+                break
+            time.sleep(1.0)
+    finally:
+        stop_watching()
+    print()
+    print("Ad watch results:")
+    print(f"  ads seen: {watcher.ads_seen}")
+    print(f"  skips clicked: {watcher.skips_clicked}")
+    print(f"  focus stolen: {watcher.focus_stolen}")
+    print(f"  mouse moved: {watcher.mouse_moved}")
+    print(f"  last check seconds: {watcher.last_poll_seconds:.2f}")
+    if watcher.ads_seen < 1:
+        print("FAIL: no real YouTube Music ad appeared during the watch.")
+        return 1
+    if watcher.focus_stolen or watcher.mouse_moved:
+        print("FAIL: Skip moved the mouse or took keyboard focus.")
+        return 1
+    print("PASS: a real ad was seen. Skip ran only if YouTube showed its Skip button.")
+    return 0
+
+
 def test_text(text: str, play: bool) -> int:
     commands = load_commands()
     result = route_text(text, commands)
@@ -409,6 +479,7 @@ def test_microphone(seconds: float) -> int:
                 print()
                 continue
             if routed.intent == "stop":
+                stop_watching()
                 print("Stopping Reaper.")
                 return 0
             if routed.needs_song:
@@ -430,6 +501,7 @@ def test_microphone(seconds: float) -> int:
             print()
     except KeyboardInterrupt:
         print()
+        stop_watching()
         print("Stopped.")
         return 0
     except (RuntimeError, SpotifyError, YouTubeMusicError) as error:
@@ -442,6 +514,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--check", action="store_true", help="Run the automated checks.")
     parser.add_argument("--experiment", action="store_true", help="Choose songs for the same 5 songs.")
     parser.add_argument("--controls", action="store_true", help="Test media keys with YouTube Music.")
+    parser.add_argument("--ads", action="store_true", help="Play one song and watch for a real YouTube Music ad.")
+    parser.add_argument("--ad-seconds", type=float, default=180.0, help="How long --ads watches for an ad.")
     parser.add_argument("--no-open", action="store_true", help="With --experiment, do not open the browser.")
     parser.add_argument("--text", help="Route one typed phrase. Add --play to open YouTube Music.")
     parser.add_argument("--play", action="store_true", help="With --text, play the song or send a media key.")
@@ -462,6 +536,8 @@ def main() -> int:
         return run_experiment(open_browser=not args.no_open)
     if args.controls:
         return run_controls()
+    if args.ads:
+        return run_ad_watch(args.ad_seconds)
     if args.text:
         return test_text(args.text, play=args.play)
     if args.seconds <= 0:
