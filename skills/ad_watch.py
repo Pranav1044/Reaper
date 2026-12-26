@@ -15,6 +15,9 @@ CHECK_FAILED_REPLY = "Sir, ad check nahi ho pa raha"
 POLL_SECONDS = 1.0
 START_GRACE_SECONDS = 25.0
 STOP_MISS_SECONDS = 8.0
+AD_HOLD_SECONDS = 30.0
+BUTTON_CONTROL = 50000
+TEXT_CONTROL = 50020
 FAILURE_LIMIT = 10
 ELEMENT_GONE = -2147220991
 SKIP_NAMES = {
@@ -66,22 +69,27 @@ def normalize_name(name: str) -> str:
     return " ".join((name or "").strip().lower().split())
 
 
-def is_skip_button(name: str, ad_active: bool = True) -> bool:
-    cleaned = normalize_name(name)
-    if not cleaned or cleaned == "next":
+def is_skip_button(name: str, ad_active: bool = True, control: int | None = None) -> bool:
+    if (name or "").strip() != "Skip":
         return False
-    if any(word in cleaned for word in BLOCKED_SKIP_WORDS):
-        return False
-    return cleaned in SKIP_NAMES
-
-
-def looks_like_ad(name: str) -> bool:
-    cleaned = normalize_name(name)
-    if not cleaned or "premium" in cleaned:
-        return False
-    if cleaned in {"ad", "ads"}:
+    if control is None:
         return True
-    return any(marker in cleaned for marker in AD_MARKERS)
+    return int(control) == BUTTON_CONTROL
+
+
+def looks_like_ad(name: str, control: int | None = None) -> bool:
+    text = (name or "").strip()
+    if not text:
+        return False
+    if control == TEXT_CONTROL and text.startswith("Sponsored"):
+        return True
+    if control is None and text.startswith("Sponsored"):
+        return True
+    if "video will play after ad" in text.lower():
+        return True
+    if text == "My Ad Center" and (control is None or int(control) == BUTTON_CONTROL):
+        return True
+    return False
 
 
 def element_gone(error: BaseException) -> bool:
@@ -159,6 +167,7 @@ class AdWatcher:
         self.started_at = 0.0
         self.last_music_at = 0.0
         self.saw_music = False
+        self.saw_ad = False
         self.last_poll_seconds = 0.0
         self.ads_seen = 0
         self.skips_clicked = 0
@@ -232,17 +241,15 @@ class AdWatcher:
                 threading.Thread(target=self._speak_line, args=(CHECK_FAILED_REPLY,), daemon=True).start()
 
     def _poll(self) -> None:
-        session = current_session()
-        status = str(session.get("status") or "").lower()
-        music_active = status in {"playing", "paused"}
         snapshot = self._read_player()
-        if snapshot["playing"] or snapshot["ad"] or snapshot["skip"]:
-            music_active = True
+        music_active = bool(snapshot["playing"] or snapshot["ad"] or snapshot["skip"])
         now = time.time()
+        if snapshot["ad"] or snapshot["skip"]:
+            self.saw_ad = True
         if music_active:
             self.saw_music = True
             self.last_music_at = now
-        elif self.saw_music and (now - self.last_music_at) >= STOP_MISS_SECONDS:
+        elif self.saw_music and (now - self.last_music_at) >= (AD_HOLD_SECONDS if self.saw_ad else STOP_MISS_SECONDS):
             self.stop_event.set()
             return
         elif not self.saw_music and (now - self.started_at) >= START_GRACE_SECONDS:
@@ -250,6 +257,12 @@ class AdWatcher:
             return
 
         ad_active = bool(snapshot["ad"] or snapshot["skip"])
+        print(
+            "Ad detection: "
+            f"ad={'yes' if snapshot['ad'] else 'no'} "
+            f"skip={'yes' if snapshot['skip'] else 'no'} "
+            f"window={self.last_window_title or '(none)'}"
+        )
         if ad_active and not self.ad_announced:
             self.ad_announced = True
             self.ads_seen += 1
@@ -261,13 +274,8 @@ class AdWatcher:
             self.ad_announced = False
             self.ad_buttons_printed = False
 
-        skip = self._find_skip_button()
-        if skip is not None and read_enabled(skip) and self._invoke_skip(skip):
-            self.skips_clicked += 1
-            if not self.ad_announced:
-                self.ad_announced = True
-                self.ads_seen += 1
-                print(AD_REPLY)
+        if snapshot["skip"]:
+            self._click_skip()
 
     def _print_ad_buttons(self) -> None:
         if self.ad_buttons_printed:
@@ -339,11 +347,31 @@ class AdWatcher:
             child = walker.GetNextSiblingElement(child)
         return foreground_match or music or fallback
 
-    def _walk_names(self, window, uia) -> list[tuple[Any, str]]:
-        from comtypes.gen.UIAutomationClient import TreeScope_Descendants, UIA_ButtonControlTypeId
+    def _page_root(self, window, uia):
+        from comtypes.gen.UIAutomationClient import (
+            TreeScope_Descendants,
+            UIA_ControlTypePropertyId,
+            UIA_DocumentControlTypeId,
+        )
 
-        elements = window.FindAll(TreeScope_Descendants, uia.CreateTrueCondition())
-        named: list[tuple[Any, str]] = []
+        try:
+            condition = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                UIA_DocumentControlTypeId,
+            )
+            document = window.FindFirst(TreeScope_Descendants, condition)
+        except Exception as error:
+            if element_gone(error):
+                return window
+            raise
+        return document or window
+
+    def _walk_names(self, window, uia) -> list[tuple[Any, str, int]]:
+        from comtypes.gen.UIAutomationClient import TreeScope_Descendants
+
+        root = self._page_root(window, uia)
+        elements = root.FindAll(TreeScope_Descendants, uia.CreateTrueCondition())
+        named: list[tuple[Any, str, int]] = []
         buttons: list[str] = []
         names: list[str] = []
         if elements is None:
@@ -358,16 +386,18 @@ class AdWatcher:
                     continue
                 raise
             name = read_name(element)
-            if not name:
+            if not name or is_browser_chrome_name(name):
                 continue
-            named.append((element, name))
-            names.append(name)
+            control = 0
             try:
-                if int(element.CurrentControlType or 0) == UIA_ButtonControlTypeId:
-                    buttons.append(name)
+                control = int(element.CurrentControlType or 0)
             except Exception as error:
                 if not element_gone(error):
                     raise
+            named.append((element, name, control))
+            names.append(name)
+            if control == BUTTON_CONTROL:
+                buttons.append(name)
         self.last_buttons = buttons
         self.last_names = names
         return named
@@ -389,17 +419,14 @@ class AdWatcher:
         named = self._walk_names(window, uia)
         ad = False
         playing = False
-        for _element, name in named:
+        skip = False
+        for _element, name, control in named:
             if name == "Pause":
                 playing = True
-            if looks_like_ad(name):
+            if looks_like_ad(name, control):
                 ad = True
-        skip = False
-        for _element, name in named:
-            if is_skip_button(name):
+            if is_skip_button(name, control=control):
                 skip = True
-                ad = True
-                break
         return {
             "playing": playing,
             "ad": ad,
@@ -411,10 +438,34 @@ class AdWatcher:
         window = self._youtube_music_window(uia)
         if window is None:
             return None
-        for element, name in self._walk_names(window, uia):
-            if is_skip_button(name):
+        for element, name, control in self._walk_names(window, uia):
+            if is_skip_button(name, control=control):
                 return element
         return None
+
+    def _click_skip(self) -> None:
+        skip = self._find_skip_button()
+        if skip is None or not read_enabled(skip):
+            return
+        if not self._invoke_skip(skip):
+            print("Skip click failed: Invoke did not run.")
+            return
+        time.sleep(0.4)
+        if self._find_skip_button() is None:
+            self.skips_clicked += 1
+            print("Skip click: Skip disappeared.")
+            return
+        print("Skip click failed: Skip was still visible after Invoke.")
+        retry = self._find_skip_button()
+        if retry is None or not read_enabled(retry):
+            return
+        if self._invoke_skip(retry):
+            time.sleep(0.4)
+            if self._find_skip_button() is None:
+                self.skips_clicked += 1
+                print("Skip click: Skip disappeared after retry.")
+                return
+        print("Skip click failed: Skip was still visible after retry.")
 
     def _invoke_skip(self, element) -> bool:
         from comtypes.gen.UIAutomationClient import (
@@ -533,12 +584,6 @@ def is_browser_chrome_name(name: str) -> bool:
 
 
 def page_elements() -> dict[str, Any]:
-    from comtypes.gen.UIAutomationClient import (
-        TreeScope_Descendants,
-        UIA_ControlTypePropertyId,
-        UIA_DocumentControlTypeId,
-    )
-
     initialized = init_com()
     try:
         watcher = AdWatcher(speak=False)
@@ -547,44 +592,77 @@ def page_elements() -> dict[str, Any]:
         if window is None:
             return {"title": "", "elements": []}
         title = read_name(window) or ""
-        document = None
-        try:
-            condition = uia.CreatePropertyCondition(
-                UIA_ControlTypePropertyId,
-                UIA_DocumentControlTypeId,
-            )
-            document = window.FindFirst(TreeScope_Descendants, condition)
-        except Exception as error:
-            if not element_gone(error):
-                raise
-        root = document or window
-        elements = root.FindAll(TreeScope_Descendants, uia.CreateTrueCondition())
-        found: list[str] = []
-        if elements is None:
-            return {"title": title, "elements": found}
-        for index in range(int(elements.Length)):
-            try:
-                element = elements.GetElement(index)
-            except Exception as error:
-                if element_gone(error):
-                    continue
-                raise
-            name = read_name(element)
-            if not name or is_browser_chrome_name(name):
-                continue
-            control = ""
-            try:
-                control = str(int(element.CurrentControlType or 0))
-            except Exception as error:
-                if not element_gone(error):
-                    raise
-            found.append(f"{name} [{control}]" if control else name)
+        found = [
+            f"{name} [{control}]"
+            for _element, name, control in watcher._walk_names(window, uia)
+        ]
         return {"title": title, "elements": found}
     finally:
         if initialized:
             import comtypes
 
             comtypes.CoUninitialize()
+
+
+def parse_capture_element(line: str) -> tuple[str, int] | None:
+    text = line.strip()
+    if not text or text == "(none)":
+        return None
+    if text.endswith("]") and " [" in text:
+        name, _, rest = text.rpartition(" [")
+        control_text = rest[:-1]
+        if control_text.isdigit():
+            return name, int(control_text)
+    return text, 0
+
+
+def parse_capture(text: str) -> list[list[tuple[str, int]]]:
+    snapshots: list[list[tuple[str, int]]] = []
+    current: list[tuple[str, int]] | None = None
+    for raw in text.splitlines():
+        if raw.startswith("page:"):
+            if current is not None:
+                snapshots.append(current)
+            current = []
+            continue
+        if current is None:
+            continue
+        if raw.startswith("  "):
+            parsed = parse_capture_element(raw)
+            if parsed is not None:
+                current.append(parsed)
+        elif raw.strip() == "":
+            snapshots.append(current)
+            current = None
+    if current is not None:
+        snapshots.append(current)
+    return snapshots
+
+
+def replay_capture(path) -> dict[str, bool]:
+    from pathlib import Path
+
+    text = Path(path).read_text(encoding="utf-8")
+    snapshots = parse_capture(text)
+    saw_ad = False
+    saw_skip = False
+    first_ad_skip = False
+    first_ad_seen = False
+    for elements in snapshots:
+        ad = any(looks_like_ad(name, control) for name, control in elements)
+        skip = any(is_skip_button(name, control=control) for name, control in elements)
+        if ad and not first_ad_seen:
+            first_ad_seen = True
+            first_ad_skip = skip
+        if ad:
+            saw_ad = True
+        if skip:
+            saw_skip = True
+    return {
+        "ad": saw_ad,
+        "skip": saw_skip,
+        "skip_on_first_ad": first_ad_skip,
+    }
 
 
 def capture_snapshot() -> str:

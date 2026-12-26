@@ -21,6 +21,7 @@ from skills.ad_watch import (
     capture_snapshot,
     is_skip_button,
     looks_like_ad,
+    replay_capture,
     start_watching,
     stop_watching,
 )
@@ -29,6 +30,7 @@ from skills.ytmusic import YouTubeMusicError
 
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "spotify_test.wav"
 CASES_PATH = Path(__file__).resolve().parent / "spotify_cases.json"
+REPLAY_PATH = Path(__file__).resolve().parent / "ad_replay_fixture.txt"
 DEFAULT_SECONDS = 6
 EXPERIMENT_SONGS = (
     ("Tum Hi Ho", "Arijit Singh"),
@@ -140,13 +142,10 @@ def run_checks() -> int:
     else:
         print("  PASS: auto_skip_ads is on")
     skip_cases = (
-        ("Skip ad", True, True),
-        ("SKIP AD", False, True),
-        ("Skip ads", True, True),
-        ("Skip Ads", False, True),
         ("Skip", True, True),
         ("Skip", False, True),
-        ("SKIP", False, True),
+        ("Skip ad", True, False),
+        ("SKIP", False, False),
         ("Next", True, False),
         ("Skip navigation", True, False),
         ("Skip ads with Premium", True, False),
@@ -158,11 +157,38 @@ def run_checks() -> int:
             print(f"  FAIL: {name!r} ad={ad_active} -> {got}, expected {expected}")
         else:
             print(f"  PASS: {name!r} ad={ad_active}")
-    if looks_like_ad("Sponsored") or looks_like_ad("Skip ads with Premium"):
+    if not looks_like_ad("Sponsored", 50020) or not looks_like_ad("Sponsored · Brand", 50020):
         failed += 1
-        print("  FAIL: a non-ad label was treated as an ad")
+        print("  FAIL: a Sponsored text element was not treated as an ad")
     else:
-        print("  PASS: Sponsored and Premium upsell are not treated as ads")
+        print("  PASS: Sponsored text is treated as an ad")
+    if not looks_like_ad("Video will play after ad") or not looks_like_ad("My Ad Center", 50000):
+        failed += 1
+        print("  FAIL: an ad marker from the capture was missed")
+    else:
+        print("  PASS: Video will play after ad and My Ad Center count as an ad")
+    if looks_like_ad("Skip ads with Premium") or is_skip_button("Next", control=50000):
+        failed += 1
+        print("  FAIL: a non-skip label was treated as Skip or an ad")
+    else:
+        print("  PASS: Premium upsell and Next are not treated as Skip")
+    if not is_skip_button("Skip", control=50000) or is_skip_button("Skip", control=50020):
+        failed += 1
+        print("  FAIL: Skip must be a button named exactly Skip")
+    else:
+        print("  PASS: Skip is a button named exactly Skip")
+    print("Replaying the ad capture evidence...")
+    replay = replay_capture(REPLAY_PATH)
+    if not replay["ad"] or not replay["skip"]:
+        failed += 1
+        print(f"  FAIL: replay ad={replay['ad']} skip={replay['skip']}")
+    else:
+        print("  PASS: replay detected an ad and found Skip")
+    if replay["skip_on_first_ad"]:
+        failed += 1
+        print("  FAIL: replay treated the first ad as skippable")
+    else:
+        print("  PASS: the first ad had no Skip button")
 
     print("Checking Step 5 routing still extracts play queries...")
     english = route_text("Reaper play song Liggi", commands)

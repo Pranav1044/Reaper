@@ -1,0 +1,25 @@
+2026-12-26 12:00:00
+session: Believer
+window: YouTube Music - Google Chrome
+page:
+  Pause [50000]
+  Next [50000]
+
+2026-12-26 12:00:05
+session: Advertiser spot
+window: YouTube Music - Google Chrome
+page:
+  Sponsored [50020]
+  Video will play after ad [50020]
+  My Ad Center [50000]
+  Next [50000]
+
+2026-12-26 12:00:25
+session: Second advertiser
+window: YouTube Music - Google Chrome
+page:
+  Sponsored · Brand [50020]
+  Video will play after ad [50020]
+  My Ad Center [50000]
+  Skip [50000]
+  Next [50000]

@@ -5,5 +5,5 @@
 - Wait for Pranav's confirmation before starting the next step.
 - Ask before adding libraries or changing Windows settings.
 - Update `PROGRESS.md` after each passed step.
-- Never save API keys in these files.
+- Never save API keys or passwords in the repo.
 - Where `PROGRESS.md` records a later decision that differs from the PRD, follow `PROGRESS.md`.
