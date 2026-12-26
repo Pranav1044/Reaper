@@ -25,3 +25,16 @@ python wake_test.py
 The first run downloads the offline English and Hindi Vosk models. Say “Reaper” a few times, then talk normally in English or Hindi without saying Reaper. Press Ctrl+C to stop.
 
 A pass is “Reaper” printed as DETECTED, while ordinary speech is ignored.
+
+## Step 3: speech to text
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python stt_test.py
+```
+
+This step needs internet. Press Enter, then say one English or Hinglish command, including a song name. The test prints `en-IN` first, then `hi-IN`. Press Ctrl+C to stop.
+
+A pass is English and Hinglish commands, with song names, coming out usably.
+
