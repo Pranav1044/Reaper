@@ -9,6 +9,7 @@
   "tts_script": "roman",
   "tts_variations": 4,
   "tts_live_timeout_seconds": 2,
+  "tts_cache_timeout_seconds": 20,
   "edge_tts_voice": "hi-IN-SwaraNeural",
   "tts_rate": "+0%",
   "tts_pitch": "+0Hz",

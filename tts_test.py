@@ -102,10 +102,15 @@ def main() -> int:
     print()
 
     try:
-        print("Preparing cached replies...")
+        print("Preparing cached replies...", flush=True)
         for kind, text in TEST_LINES:
             if kind == "cached":
-                voice.pregenerate_line(text)
+                saved = voice.pregenerate_line(text)
+                if saved:
+                    print(f"  Cached {len(saved)} version(s) of '{text}'.", flush=True)
+                else:
+                    print(f"  No Gemini cache for '{text}'. The test will use a fallback voice.", flush=True)
+        print("Playing the test lines...", flush=True)
         for kind, text in TEST_LINES:
             speak_line(voice, kind, text)
             time.sleep(0.4)
