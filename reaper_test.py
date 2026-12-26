@@ -14,7 +14,7 @@ from core.runtime import (
     pythonw_path,
     write_log,
 )
-from reaper import only_wake_word, route_heard, with_wake_word
+from reaper import known_command_text, only_wake_word, route_heard, session_action, with_wake_word
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -30,11 +30,27 @@ def run_checks() -> int:
     commands = load_commands()
     failed = 0
 
-    print("Checking stop phrases...")
-    for phrase in ("Reaper stop", "Reaper band ho jao"):
-        routed = route_text(phrase, commands)
-        if not check(phrase, routed.intent == "stop", routed.intent or "none"):
+    print("Checking sleep, wake, and exit phrases...")
+    for phrase in ("Reaper stop", "Reaper band ho jao", "Reaper so jao"):
+        if not check(phrase, session_action([phrase], commands, wake_already=False) == "sleep"):
             failed += 1
+    for phrase in ("Reaper shuru ho jao", "Reaper start", "Reaper jaag jao"):
+        if not check(phrase, session_action([phrase], commands, wake_already=False) == "wake"):
+            failed += 1
+    for phrase in ("Reaper bilkul band ho jao", "Reaper exit"):
+        if not check(phrase, session_action([phrase], commands, wake_already=False) == "exit"):
+            failed += 1
+    if not check("repair alone is not a command", not known_command_text("repair", commands)):
+        failed += 1
+    if not check("repair with a command still counts", known_command_text("repair gaana roko", commands)):
+        failed += 1
+    background = route_heard(
+        {"en-IN": [{"transcript": "what time is it"}], "hi-IN": []},
+        commands,
+        wake_already=True,
+    )
+    if not check("background talk stays ignored", background.ignored):
+        failed += 1
 
     print("Checking a command after the wake word...")
     follow = route_heard(

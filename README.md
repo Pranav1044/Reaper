@@ -113,11 +113,15 @@ python reaper_test.py --check
 
 `python reaper_test.py --check` runs the automated checks. It does not need a microphone and does not create a scheduled task.
 
-The main app listens for `Reaper` with the offline detector. Do not press Enter. No console window should appear. Say a command in the same sentence, or say `Reaper`, pause, then say the command. Follow-up questions still need no Enter and no `Reaper`. Say `Reaper stop` or `Reaper band ho jao` to close it. Errors go to `logs/reaper.log`. Important errors are spoken.
+The main app listens for `Reaper` with the offline detector. Do not press Enter. No console window should appear. Say a command in the same sentence, or say `Reaper`, pause, then say the command. Follow-up questions still need no Enter and no `Reaper`.
+
+`Reaper band ho jao`, `Reaper stop`, or `Reaper so jao` puts Reaper to sleep. It says `Ji sir, main so rahi hoon` and then ignores everything except a wake-up command. `Reaper shuru ho jao`, `Reaper start`, or `Reaper jaag jao` wakes it and it says `Ji sir, main sun rahi hoon`. `Reaper bilkul band ho jao` or `Reaper exit` closes it.
+
+Wake sensitivity is in `config.json`: `wake_min_confidence`, `wake_min_speech_ms`, and `wake_min_peak`. Rejected wake-ups are written to `logs/reaper.log` as `false_wake`. Errors go to that log. Important errors are spoken. If no valid command follows, Reaper stays silent.
 
 Auto-start is not turned on until you approve it. After approval, `python autostart.py --install` creates a Task Scheduler task named `Reaper` that starts `pythonw.exe` at login. `python autostart.py --remove` deletes that task.
 
-A pass is: after restart, Reaper runs with no console, only one copy runs, voice commands work, and `Reaper stop` or `Reaper band ho jao` closes it.
+A pass is: 5 minutes of normal talking and music with no response, then sleep, wake, and exit. Report any false trigger or missed command from `logs/reaper.log`.
 
 
 
