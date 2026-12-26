@@ -18,6 +18,7 @@ from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
 from skills.ad_watch import (
     auto_skip_enabled,
     browser_buttons,
+    capture_snapshot,
     is_skip_button,
     looks_like_ad,
     start_watching,
@@ -140,9 +141,13 @@ def run_checks() -> int:
         print("  PASS: auto_skip_ads is on")
     skip_cases = (
         ("Skip ad", True, True),
+        ("SKIP AD", False, True),
         ("Skip ads", True, True),
+        ("Skip Ads", False, True),
         ("Skip", True, True),
-        ("Skip", False, False),
+        ("Skip", False, True),
+        ("SKIP", False, True),
+        ("Next", True, False),
         ("Skip navigation", True, False),
         ("Skip ads with Premium", True, False),
     )
@@ -392,6 +397,25 @@ def run_ad_buttons() -> int:
     return 0
 
 
+CAPTURE_PATH = Path(__file__).resolve().parent / "logs" / "ad_capture.log"
+
+
+def run_ad_capture() -> int:
+    CAPTURE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    print("Ad capture is running. Play songs until an ad appears, then press Ctrl+C.")
+    print(f"Writing {CAPTURE_PATH}")
+    try:
+        while True:
+            block = capture_snapshot()
+            with CAPTURE_PATH.open("a", encoding="utf-8") as handle:
+                handle.write(block)
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        print()
+        print(f"Stopped. Capture saved in {CAPTURE_PATH}")
+        return 0
+
+
 def run_ad_watch(seconds: float) -> int:
     client = connect_client()
     print("Ad watch test: play one song and watch YouTube Music for a real ad.")
@@ -555,6 +579,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="List the browser window title and button names Windows can see.",
     )
+    parser.add_argument(
+        "--ad-capture",
+        action="store_true",
+        help="Log the media session and YouTube Music page elements until Ctrl+C.",
+    )
     parser.add_argument("--no-open", action="store_true", help="With --experiment, do not open the browser.")
     parser.add_argument("--text", help="Route one typed phrase. Add --play to open YouTube Music.")
     parser.add_argument("--play", action="store_true", help="With --text, play the song or send a media key.")
@@ -579,6 +608,8 @@ def main() -> int:
         return run_ad_watch(args.ad_seconds)
     if args.ad_buttons:
         return run_ad_buttons()
+    if args.ad_capture:
+        return run_ad_capture()
     if args.text:
         return test_text(args.text, play=args.play)
     if args.seconds <= 0:

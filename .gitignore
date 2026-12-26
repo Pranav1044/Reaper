@@ -22,6 +22,7 @@ config.json
 # Logs
 logs/
 *.log
+logs/ad_capture.log
 
 # Microphone test recordings
 recordings/

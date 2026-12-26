@@ -29,6 +29,8 @@ Latest Step 6 branch: `cursor/reaper-step6-spotify-play-3e3f`
 
 Ad-check fix branch: `cursor/reaper-ad-check-fix-3e3f`
 
+Ad-capture branch: `cursor/reaper-ad-capture-3e3f`
+
 ## How to run and test
 
 Use Windows PowerShell in the Reaper folder.
@@ -96,15 +98,15 @@ Pass: English and Hinglish phrases reach the same action.
 
 ```powershell
 git fetch origin
-git checkout cursor/reaper-ad-check-fix-3e3f
-git pull origin cursor/reaper-ad-check-fix-3e3f
+git checkout cursor/reaper-ad-capture-3e3f
+git pull origin cursor/reaper-ad-capture-3e3f
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python spotify_test.py --check
 python spotify_test.py
 ```
 
-`--check` runs the automated matching cases, including `Kaunsa gaana, sir?`, ask-if-unsure, and Skip-button matching. It does not need Spotify keys, a Spotify login, or a Google login. `python spotify_test.py --experiment` finds a YouTube Music song for the same 5 songs and opens each `music.youtube.com/watch` URL in the default browser. The test prints the chosen song, artist, and URL. `python spotify_test.py --controls` opens one song and sends pause, resume, next, and previous. `python spotify_test.py --ads` plays one song and watches for a real YouTube Music ad. `python spotify_test.py --ad-buttons` prints the browser window title and the button names Windows can see. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper. Say `Reaper stop` to stop watching.
+`--check` runs the automated matching cases, including `Kaunsa gaana, sir?`, ask-if-unsure, and Skip-button matching. It does not need Spotify keys, a Spotify login, or a Google login. `python spotify_test.py --experiment` finds a YouTube Music song for the same 5 songs and opens each `music.youtube.com/watch` URL in the default browser. The test prints the chosen song, artist, and URL. `python spotify_test.py --controls` opens one song and sends pause, resume, next, and previous. `python spotify_test.py --ads` plays one song and watches for a real YouTube Music ad. `python spotify_test.py --ad-buttons` prints the browser window title and the button names Windows can see. `python spotify_test.py --ad-capture` logs the media session title and the YouTube Music page elements once a second until Ctrl+C. The log stays in `logs/ad_capture.log` and is not committed. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper. Say `Reaper stop` to stop watching.
 
 Pass: the requested song opens on YouTube Music in the default browser, on the matching watch URL. Pause, resume, next, and previous work with that playback. When an ad starts, Reaper says `Abhi ad chal raha hai` once, then presses YouTube's Skip button when it appears, without moving the mouse or taking keyboard focus.
 
@@ -120,6 +122,7 @@ Pass: the requested song opens on YouTube Music in the default browser, on the m
 - On 26 Dec 2026 this Cloud Agent VM could choose YouTube Music songs, but Edge opened Google's unusual-traffic check instead of the watch page. Playback and media keys could not be confirmed on that VM. The laptop test still needs to confirm play and the media keys.
 - On 26 Dec 2026 the ad-skip test on this Cloud Agent VM opened the Believer watch URL, but the YouTube Music player stayed idle at 0:00. No real ad appeared, so Skip could not be tested on a live ad here. The laptop test still needs a real ad.
 - On 26 Dec 2026 Chrome on this VM opened the Believer watch URL and Google showed an unusual-traffic check. Windows UI Automation could see that Chrome page, including `I'm not a robot`. No ad played, so the Skip button was not visible and was not clicked. The ad watcher ran for 12 seconds with 0 failed checks. Chrome was left signed out, and it was not set as the default browser.
+- On 26 Dec 2026 the capture test on this VM wrote `logs/ad_capture.log` with the Chrome page elements and left out bookmarks, tabs, and the profile name. No ad appeared, so ad detection was not changed from a live ad log. The laptop capture still needs a real ad.
 
 ## Decisions
 
@@ -189,7 +192,7 @@ Pass: the requested song opens on YouTube Music in the default browser, on the m
 - Play song finds the matching YouTube Music song and opens `https://music.youtube.com/watch?v=...` in the default browser. No new library was added. Search uses YouTube Music's public web search, and the watch URL is confirmed with YouTube oEmbed.
 - After play, Reaper watches the YouTube Music window about once a second while music is playing, including later songs. When an ad starts, it says `Abhi ad chal raha hai` once per ad break. As soon as YouTube's own Skip button appears, it presses that button and clicks nothing else. It does not block, mute, speed up, or seek through ads. Unskippable ads play fully.
 - The Skip press uses Windows UI Automation with focus stealing turned off, so it does not move the mouse. `comtypes` and `pywin32` were already in the project. No new library was added.
-- The ad watcher starts COM on its own thread, waits 3 seconds after the page opens, and finds the browser window and the Skip button again on every check. One failed check is retried quietly. The error is logged once, not every second. After 10 failed checks in a row, Reaper says `Sir, ad check nahi ho pa raha`.
+- The ad watcher starts COM on its own thread, starts as soon as the song URL is opened, and finds the browser window and the Skip button again on every check. A visible `Skip`, `Skip Ad`, or `Skip Ads` is pressed even when ad detection did not flag an ad. Matching ignores case. `Next` is never pressed. Skip is checked on every named page element, not only Button controls. One failed check is retried quietly. The error is logged once, not every second. After 10 failed checks in a row, Reaper says `Sir, ad check nahi ho pa raha`.
 - The error `(-2147220991, An event was unable to invoke any of the subscribers)` was reproduced on `CurrentName` and `CurrentIsEnabled`. Windows prints that COM text for this code. UI Automation uses the same code when the element is gone, which happens when the page rebuilds.
 - `"auto_skip_ads": true` in `config.json` turns this on. Set it to `false` to leave ads alone.
 - Watching stops when music stops or when Pranav says `Reaper stop`.
