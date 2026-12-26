@@ -14,10 +14,10 @@ Do not put API keys, Spotify secrets, or other credentials in this file.
 | 4 | Voice replies | Passed |
 | 5 | Intent routing | Passed |
 | 6 | Spotify search and play | In progress |
-| 7 | Playback controls | Not started |
+| 7 | Playback controls | In progress, media keys only |
 | 8 | Silent auto-start | Not started |
 
-Current step: **6 in progress**. Wait for Pranav to confirm the Step 6 test before starting Step 7.
+Current step: **6 in progress**. Pranav does not have Spotify Premium, so the Web API is off. Wait for Pranav to confirm the desktop play test before treating Step 6 as passed.
 
 Repository: https://github.com/Pranav1044/Reaper
 
@@ -102,9 +102,9 @@ python spotify_test.py --check
 python spotify_test.py
 ```
 
-`--check` runs the automated matching cases in `spotify_cases.json` and does not need Spotify keys. The microphone test needs internet, Spotify Premium, and the desktop app open. Create a Spotify app, add redirect URI `http://127.0.0.1:8888/callback`, and paste the client ID and secret into `config.json`. Press Enter, then say one play command that starts with Reaper.
+`--check` runs the automated matching and window-title cases. It does not need Spotify keys. `python spotify_test.py --experiment` opens Spotify search for 5 songs and counts a song as played only when the window title confirms it. The microphone test needs the Spotify desktop app signed in. Premium is not required. Press Enter, then say one play command that starts with Reaper.
 
-Pass: the requested song plays in the desktop app.
+Pass: the requested song plays in the desktop app, and Reaper says it started only after the window title confirms it.
 
 ## Known problems
 
@@ -113,6 +113,7 @@ Pass: the requested song plays in the desktop app.
 - Gemini TTS can hang or take longer than 2 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
 - The PRD diagram image is referenced by `docs/PRD.md` and is not in this repository.
 - Spotify Premium is still an open question. The Web API play plan needs Premium.
+- On 26 Dec 2026 the 5-song desktop experiment on this Cloud Agent VM played **0/5** songs. Spotify was not signed in, the window title stayed `Spotify`, and Reaper did not claim playback. The laptop test still needs a signed-in Spotify desktop app.
 
 ## Decisions
 
@@ -176,23 +177,16 @@ Pass: the requested song plays in the desktop app.
 
 ### Step 6
 
-- Search and play use `spotipy` 2.26.0, which matches the February 2026 Spotify Web API changes. Search `limit` is 10.
-- Development Mode requires the app owner to have Spotify Premium. Player commands also need Premium.
-- Paste `spotify_client_id` and `spotify_client_secret` into `config.json` only. The token cache is `.spotify_cache`.
-- Redirect URI stays `http://127.0.0.1:8888/callback`.
-- Remove `Reaper` and the command words, then split the rest into song and artist on `by`, `from`, or `artist`.
-- Search Spotify with each speech alternative and fuzzy-match the results against what was heard.
-- Never pick a song just because it was the first speech alternative.
-- If the match is strong, play it. If not, ask `Did you mean <song> by <artist>?` and accept `haan` or `nahi`.
-- Never guess silently.
-- If two different song names from the alternatives both have good Spotify matches, ask which one, with artist names.
-- Accept `first` or `second`, `pehla` or `doosra`, or the artist name as the answer.
-- Skip the question only if one song is clearly preferred: it is in liked songs, recent songs, or a saved earlier choice.
-- If Pranav says `nahi` or `wrong song` after playback starts, play the next candidate and remember the correction.
+- Pranav does not have Spotify Premium, so the Web API is off for now.
+- The Web API client stays in `skills/spotify_api.py`. Turn it on later with `"spotify_use_web_api": true` in `config.json`.
+- Play song opens the Spotify desktop app search with `spotify:search:...`, then tries to start the first song result with UI automation. No new library was added. This uses `comtypes` and `pywin32`, which were already in the project.
+- Reaper never says a song is playing unless the Spotify window title confirms it.
+- If playback cannot be confirmed, the reply is `Sir, search khol diya hai, aap play daba do`.
+- Pause, resume, next, and previous use Windows media keys.
+- Remove `Reaper` and the command words, then use the song query from the speech alternatives. The longest play query is used for desktop search.
 - A song request may name the artist.
-- Playback starts on the Spotify desktop app. If the Web API cannot start playback, Reaper opens the song URI in the app, where autoplay is not guaranteed.
-- Step 6 plays a requested song. Pause, resume, next, and previous stay in Step 7.
 - Automated matching cases live in `spotify_cases.json`.
+- The 26 Dec 2026 Cloud Agent experiment played 0/5 songs because Spotify was not signed in on that VM.
 
 ### Future ideas
 

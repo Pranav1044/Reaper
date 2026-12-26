@@ -1,4 +1,4 @@
-"""Step 6 Spotify search-and-play test."""
+"""Step 6 Spotify desktop search-and-play test."""
 
 from __future__ import annotations
 
@@ -8,29 +8,42 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from core.config import CONFIG_PATH, ensure_local_config, save_config
+from core.config import ensure_local_config
 from core.intent import load_commands, log_route, play_song_queries, route_alternatives, route_text
-from core.song_match import (
-    SongDecision,
-    Track,
-    choose_song,
-    interpret_answer,
-    save_choice,
-)
+from core.song_match import SongDecision, Track, choose_song, interpret_answer
 from core.speech_to_text import LANGUAGES, transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
-from skills.spotify import SpotifyClient, SpotifyError
+from skills.spotify import SpotifyClient, SpotifyError, use_web_api
+from skills.spotify_desktop import (
+    SEARCH_OPENED_REPLY,
+    title_looks_playing,
+    title_matches_song,
+)
 
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "spotify_test.wav"
 ANSWER_PATH = Path(__file__).resolve().parent / "recordings" / "spotify_answer.wav"
 CASES_PATH = Path(__file__).resolve().parent / "spotify_cases.json"
 DEFAULT_SECONDS = 6
 ANSWER_SECONDS = 5
+EXPERIMENT_SONGS = (
+    "Tum Hi Ho",
+    "Kesariya",
+    "Blinding Lights",
+    "Shape of You",
+    "Believer",
+)
 TEST_PHRASES = (
     "Reaper play song Liggi",
     "Reaper Liggi gaana chalao",
     "Reaper play song Hope",
     "Reaper Tum Hi Ho by Arijit Singh gaana chalao",
+)
+TITLE_CASES = (
+    ("Spotify Free", "Tum Hi Ho", False),
+    ("Spotify", "Kesariya", False),
+    ("Arijit Singh - Tum Hi Ho", "Tum Hi Ho", True),
+    ("The Weeknd - Blinding Lights", "Blinding Lights", True),
+    ("Advertisement", "Believer", False),
 )
 
 
@@ -77,24 +90,11 @@ def catalog_tracks(data: dict[str, Any]) -> list[Track]:
     return tracks
 
 
-def print_decision(decision: SongDecision) -> None:
-    print(f"Match: {decision.action}")
-    if decision.reason:
-        print(f"Reason: {decision.reason}")
-    if decision.guesses:
-        shown = []
-        for guess in decision.guesses:
-            label = guess.song if not guess.artist else f"{guess.song} by {guess.artist}"
-            shown.append(label)
-        print("Song guesses: " + " | ".join(shown))
-    if decision.ranked:
-        print("Top Spotify matches:")
-        for item in decision.ranked[:5]:
-            print(f"  {item.score:.2f}  {item.track.name} by {item.track.artist_label}")
-    if decision.track is not None:
-        print(f"Chosen: {decision.track.name} by {decision.track.artist_label}")
-    if decision.reply:
-        print(f"Reply: {decision.reply}")
+def best_query(queries: list[str]) -> str:
+    cleaned = [query.strip() for query in queries if query.strip()]
+    if not cleaned:
+        return ""
+    return max(cleaned, key=len)
 
 
 def speak_or_print(text: str) -> None:
@@ -107,38 +107,6 @@ def speak_or_print(text: str) -> None:
         VoiceReply().speak(text)
     except Exception as error:
         print(f"Voice reply skipped ({error}).")
-
-
-def require_spotify_keys(settings: dict[str, Any]) -> dict[str, Any] | None:
-    client_id = str(settings.get("spotify_client_id") or "").strip()
-    client_secret = str(settings.get("spotify_client_secret") or "").strip()
-    if client_id and client_secret:
-        return settings
-
-    print("Spotify client ID or secret is missing.")
-    print(f"Paste them into this file: {CONFIG_PATH}")
-    print('Use the lines "spotify_client_id" and "spotify_client_secret".')
-    print("Create an app at https://developer.spotify.com/dashboard")
-    print("Add this redirect URI: http://127.0.0.1:8888/callback")
-    print("The Spotify app owner needs Premium. config.json is gitignored.")
-    try:
-        if not client_id:
-            client_id = input("Spotify client ID: ").strip()
-        if not client_secret:
-            client_secret = input("Spotify client secret: ").strip()
-    except EOFError:
-        client_id = client_id
-        client_secret = client_secret
-    if not client_id or not client_secret:
-        print("FAIL: Spotify client ID and secret are required.")
-        return None
-
-    settings = ensure_local_config()
-    settings["spotify_client_id"] = client_id
-    settings["spotify_client_secret"] = client_secret
-    save_config(settings)
-    print(f"Saved the Spotify app keys in {CONFIG_PATH}")
-    return settings
 
 
 def hear_answer(seconds: float) -> list[str]:
@@ -157,125 +125,27 @@ def hear_answer(seconds: float) -> list[str]:
     return heard
 
 
-def next_candidate(decision: SongDecision, current: Track | None) -> Track | None:
-    seen = current.id if current is not None else ""
-    for item in decision.ranked:
-        if item.track.id != seen:
-            return item.track
-    for track in decision.options:
-        if track.id != seen:
-            return track
-    return None
+def report_play(result: dict[str, Any], song: str) -> int:
+    title = str(result.get("title") or "")
+    print(f"Spotify window title: {title or '(none)'}")
+    if result.get("confirmed"):
+        print(f"CONFIRMED: {song} started. Title: {title}")
+        speak_or_print("Ho gaya sir!")
+        return 0
+    print("NOT CONFIRMED: playback did not start, or the title did not change.")
+    speak_or_print(str(result.get("reply") or SEARCH_OPENED_REPLY))
+    return 1
 
 
-def play_choice(
-    client: SpotifyClient,
-    decision: SongDecision,
-    track: Track,
-    query: str,
-    confirm_seconds: float,
-    listen_for_correction: bool,
-) -> int:
-    speak_or_print("Ji sir, abhi chalati hoon!")
+def play_query(client: SpotifyClient, query: str) -> int:
+    print(f"Opening Spotify search for: {query}")
     try:
-        how = client.play_track(track)
+        result = client.play_query(query)
     except SpotifyError as error:
-        speak_or_print("Sorry sir, yeh gaana nahi mila")
         print(f"FAIL: {error}")
+        speak_or_print(SEARCH_OPENED_REPLY)
         return 1
-
-    playing = client.currently_playing_name()
-    print(f"Started {track.name} by {track.artist_label} via {how}.")
-    if playing:
-        print(f"Spotify reports: {playing}")
-    if how == "app":
-        print("Spotify opened the song in the desktop app. Autoplay is not guaranteed.")
-    print("PASS if that song is playing in the Spotify desktop app.")
-
-    if not listen_for_correction:
-        return 0
-
-    print('If this is the wrong song, say "nahi" or "wrong song".')
-    try:
-        heard = hear_answer(confirm_seconds)
-    except RuntimeError as error:
-        print(f"Could not listen for a correction: {error}")
-        return 0
-    answer = interpret_answer(heard, SongDecision(action="ask_confirm", track=track))
-    if answer != "no":
-        save_choice(query, track.id)
-        return 0
-
-    replacement = next_candidate(decision, track)
-    if replacement is None:
-        speak_or_print("Sorry sir, yeh gaana nahi mila")
-        print("No other candidate was available.")
-        return 1
-    print(f"Trying the next candidate: {replacement.name} by {replacement.artist_label}")
-    save_choice(query, replacement.id)
-    return play_choice(client, decision, replacement, query, confirm_seconds, False)
-
-
-def resolve_decision(
-    client: SpotifyClient,
-    decision: SongDecision,
-    query: str,
-    confirm_seconds: float,
-    listen: bool,
-) -> int:
-    print_decision(decision)
-    if decision.action == "not_found" or decision.track is None and decision.action != "ask_choice":
-        speak_or_print(decision.reply or "Sorry sir, yeh gaana nahi mila")
-        print("FAIL: the requested song was not found.")
-        return 1
-
-    chosen = decision.track
-    if decision.action in {"ask_confirm", "ask_choice"}:
-        speak_or_print(decision.reply)
-        if not listen:
-            print("Stopped before playback because the match needs a spoken answer.")
-            return 0
-        heard = hear_answer(confirm_seconds)
-        answer = interpret_answer(heard, decision)
-        if answer == "no" or answer is None:
-            if decision.action == "ask_confirm":
-                replacement = next_candidate(decision, decision.track)
-                if answer == "no" and replacement is not None:
-                    chosen = replacement
-                else:
-                    print("No song was played.")
-                    return 1
-            else:
-                print("No song was played.")
-                return 1
-        elif answer == "yes":
-            chosen = decision.track
-        elif isinstance(answer, Track):
-            chosen = answer
-        else:
-            print("No song was played.")
-            return 1
-
-    if chosen is None:
-        print("FAIL: no song was chosen.")
-        return 1
-    return play_choice(client, decision, chosen, query, confirm_seconds, listen)
-
-
-def handle_play(
-    client: SpotifyClient,
-    queries: list[str],
-    confirm_seconds: float,
-    listen: bool,
-) -> int:
-    if not queries:
-        speak_or_print("Kaunsa gaana, sir?")
-        return 0
-    print("Searching Spotify with every song query:")
-    for query in queries:
-        print(f"  {query}")
-    decision = choose_song(queries, client)
-    return resolve_decision(client, decision, queries[0], confirm_seconds, listen)
+    return report_play(result, query)
 
 
 def run_checks() -> int:
@@ -313,80 +183,91 @@ def run_checks() -> int:
             chosen = decision.track.name if decision.track is not None else ""
             if chosen != case["track"]:
                 problems.append(f"track {chosen!r} != {case['track']!r}")
-        if case.get("artist") and decision.track is not None:
-            if case["artist"] not in decision.track.artists:
-                problems.append(f"artist {decision.track.artists!r} does not include {case['artist']!r}")
-        if case.get("tracks"):
-            names = [track.name for track in decision.options]
-            for name in case["tracks"]:
-                if name not in names:
-                    problems.append(f"missing choice {name!r} in {names!r}")
         status = "PASS" if not problems else "FAIL"
         print(f"  {status}: {case.get('name')}")
         if problems:
             failed += 1
-            print_decision(decision)
             for problem in problems:
                 print(f"    {problem}")
 
-    print("Checking spoken answers...")
-    catalog = {track.name: track for track in tracks}
-    for case in data.get("answers") or []:
-        if case.get("action") == "ask_choice":
-            options = [
-                Track(
-                    id=str(item["name"]),
-                    uri=f"spotify:track:{item['name']}",
-                    name=str(item["name"]),
-                    artists=[str(artist) for artist in item.get("artists") or []],
-                )
-                for item in case.get("options") or []
-            ]
-            decision = SongDecision(action="ask_choice", track=options[0], options=options)
-        else:
-            track = catalog.get(str(case.get("track"))) or Track(
-                id="x",
-                uri="spotify:track:x",
-                name=str(case.get("track") or ""),
-                artists=[str(case.get("artist") or "")],
-            )
-            decision = SongDecision(action="ask_confirm", track=track, options=[track])
-        answer = interpret_answer([str(item) for item in case.get("heard") or []], decision, commands)
-        problems = []
-        if "expect" in case and answer != case["expect"]:
-            problems.append(f"answer {answer!r} != {case['expect']!r}")
-        if case.get("expect_track"):
-            name = answer.name if isinstance(answer, Track) else ""
-            if name != case["expect_track"]:
-                problems.append(f"track {name!r} != {case['expect_track']!r}")
-        status = "PASS" if not problems else "FAIL"
-        print(f"  {status}: {case.get('name')}")
-        if problems:
+    print("Checking window-title confirmation...")
+    for title, song, expected in TITLE_CASES:
+        matched = title_matches_song(title, song)
+        playing = title_looks_playing(title)
+        ok = matched is expected
+        if expected is False and title.lower() in {"spotify", "spotify free"}:
+            ok = ok and not playing
+        status = "PASS" if ok else "FAIL"
+        print(f"  {status}: title {title!r} song {song!r} -> {matched}")
+        if not ok:
             failed += 1
-            for problem in problems:
-                print(f"    {problem}")
 
     if failed:
-        print(f"FAIL: {failed} Spotify matching check(s) failed.")
+        print(f"FAIL: {failed} Spotify check(s) failed.")
         return 1
-    print("PASS: every automated Spotify matching case matched.")
+    print("PASS: every automated Spotify check matched.")
     return 0
 
 
 def connect_client() -> SpotifyClient | None:
     settings = ensure_local_config()
-    ready = require_spotify_keys(settings)
-    if ready is None:
-        return None
-    client = SpotifyClient(ready)
-    print("Opening Spotify sign-in if needed...")
+    client = SpotifyClient(settings)
+    if use_web_api(settings):
+        print("Spotify Web API is on in config.json.")
+        try:
+            client.connect()
+        except Exception as error:
+            print(f"FAIL: {error}")
+            return None
+        return client
+    print("Spotify Web API is off. Using the desktop app, search URI, and window title.")
     try:
         client.connect()
     except SpotifyError as error:
         print(f"FAIL: {error}")
         return None
-    print("Spotify is connected.")
+    print("Spotify desktop app is open.")
     return client
+
+
+def run_experiment() -> int:
+    if sys.platform != "win32":
+        print("This Spotify experiment is for Windows.")
+        return 1
+    client = connect_client()
+    if client is None:
+        return 1
+
+    print("Step 6 experiment: play 5 songs through the Spotify desktop app.")
+    print("A song counts as played only if the Spotify window title confirms it.")
+    played = 0
+    results: list[tuple[str, bool, str]] = []
+    for index, song in enumerate(EXPERIMENT_SONGS, start=1):
+        print()
+        print(f"{index}/5 {song}")
+        try:
+            outcome = client.play_query(song)
+        except SpotifyError as error:
+            print(f"  FAIL: {error}")
+            results.append((song, False, ""))
+            continue
+        title = str(outcome.get("title") or "")
+        confirmed = bool(outcome.get("confirmed"))
+        print(f"  title: {title or '(none)'}")
+        print(f"  played: {'yes' if confirmed else 'no'}")
+        if confirmed:
+            played += 1
+        else:
+            print(f"  reply: {SEARCH_OPENED_REPLY}")
+        results.append((song, confirmed, title))
+
+    print()
+    print("Experiment results:")
+    for song, confirmed, title in results:
+        mark = "PLAYED" if confirmed else "NOT PLAYED"
+        print(f"  {mark}: {song} | title={title or '(none)'}")
+    print(f"Played correctly: {played}/5")
+    return 0 if played == 5 else 1
 
 
 def test_text(text: str, play: bool) -> int:
@@ -398,24 +279,30 @@ def test_text(text: str, play: bool) -> int:
     if result.ignored:
         print("Ignored: wake word was not heard.")
         return 0
+    if result.intent in {"pause", "resume", "next", "previous"}:
+        if not play:
+            print(f"Would send the Windows media key for {result.intent}.")
+            return 0
+        client = connect_client()
+        if client is None:
+            return 1
+        client.control(result.intent)
+        print(f"Sent media key: {result.intent}")
+        print(f"Spotify window title: {client.currently_playing_name() or '(idle or unknown)'}")
+        return 0
     if result.intent != "play":
-        print("Step 6 only searches and plays a song. Playback controls come in Step 7.")
         if result.reply:
             print(f"Reply: {result.reply}")
         return 0
     queries = play_song_queries(result, commands)
+    query = best_query(queries)
+    print(f"Song query: {query or '(none)'}")
     if not play:
-        decision = choose_song(
-            queries,
-            CatalogSpotify(catalog_tracks(load_case_file())),
-            commands,
-        )
-        print_decision(decision)
         return 0
     client = connect_client()
     if client is None:
         return 1
-    return handle_play(client, queries, ANSWER_SECONDS, listen=False)
+    return play_query(client, query)
 
 
 def test_microphone(seconds: float, confirm_seconds: float) -> int:
@@ -431,12 +318,13 @@ def test_microphone(seconds: float, confirm_seconds: float) -> int:
     if client is None:
         return 1
 
-    print("Reaper Step 6: Spotify search and play")
-    print("Open the Spotify desktop app. Premium is required for automatic playback.")
-    print("Speak one play command after the prompt. Try:")
+    print("Reaper Step 6: Spotify desktop search and play")
+    print("Open the Spotify desktop app and sign in. Premium is not required.")
+    print("Speak one command after the prompt. Try:")
     for phrase in TEST_PHRASES:
         print(f"  {phrase}")
-    print("If Reaper is unsure, answer haan or nahi, or pehla / doosra.")
+    print("Pause, resume, next, and previous use Windows media keys.")
+    print("Reaper says a song started only after the Spotify window title confirms it.")
     print("Press Ctrl+C to stop.")
     print()
 
@@ -462,10 +350,6 @@ def test_microphone(seconds: float, confirm_seconds: float) -> int:
                 print("Ignored: wake word was not heard.")
                 print()
                 continue
-            if routed.conflict:
-                print("CONFLICT: alternatives matched different actions: " + ", ".join(routed.conflict))
-                print()
-                continue
             if routed.intent == "stop":
                 print("Stopping Reaper.")
                 return 0
@@ -473,13 +357,18 @@ def test_microphone(seconds: float, confirm_seconds: float) -> int:
                 speak_or_print(routed.reply or "Kaunsa gaana, sir?")
                 print()
                 continue
-            if routed.intent != "play":
-                speak_or_print("Sorry sir, yeh abhi nahi aata")
-                print("Step 6 only searches and plays a song. Playback controls come in Step 7.")
+            if routed.intent in {"pause", "resume", "next", "previous"}:
+                client.control(str(routed.intent))
+                print(f"Sent media key: {routed.intent}")
+                print(f"Spotify window title: {client.currently_playing_name() or '(idle or unknown)'}")
                 print()
                 continue
-            queries = play_song_queries(routed, commands)
-            handle_play(client, queries, confirm_seconds, listen=True)
+            if routed.intent != "play":
+                speak_or_print("Sorry sir, yeh abhi nahi aata")
+                print()
+                continue
+            query = best_query(play_song_queries(routed, commands))
+            play_query(client, query)
             print()
     except KeyboardInterrupt:
         print()
@@ -491,10 +380,11 @@ def test_microphone(seconds: float, confirm_seconds: float) -> int:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Test Spotify search and play.")
+    parser = argparse.ArgumentParser(description="Test Spotify desktop search and play.")
     parser.add_argument("--check", action="store_true", help="Run the automated matching cases.")
-    parser.add_argument("--text", help="Route one typed phrase. Add --play to search Spotify.")
-    parser.add_argument("--play", action="store_true", help="With --text, search and play on Spotify.")
+    parser.add_argument("--experiment", action="store_true", help="Play 5 test songs and count title confirmations.")
+    parser.add_argument("--text", help="Route one typed phrase. Add --play to use Spotify.")
+    parser.add_argument("--play", action="store_true", help="With --text, search or send a media key.")
     parser.add_argument(
         "--seconds",
         type=float,
@@ -514,6 +404,8 @@ def main() -> int:
     args = parse_args()
     if args.check:
         return run_checks()
+    if args.experiment:
+        return run_experiment()
     if args.text:
         return test_text(args.text, play=args.play)
     if args.seconds <= 0 or args.answer_seconds <= 0:

@@ -76,11 +76,11 @@ python spotify_test.py --check
 python spotify_test.py
 ```
 
-Create a Spotify app at https://developer.spotify.com/dashboard. Add the redirect URI `http://127.0.0.1:8888/callback`. Paste the client ID and secret into `config.json` on the `spotify_client_id` and `spotify_client_secret` lines, or paste them when the test asks. The Spotify app owner needs Premium. Open the Spotify desktop app before the microphone test.
+Sign in to the Spotify desktop app first. Premium is not required. `spotify_use_web_api` stays `false` in `config.json` unless you turn the Web API back on later.
 
-`python spotify_test.py --check` runs the automated matching cases and does not need Spotify keys. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper, such as `Reaper play song Liggi` or `Reaper Liggi gaana chalao`. Reaper searches with every speech alternative, plays a strong match, and asks if the match is unclear. Answer `haan` or `nahi`, or `pehla` / `doosra`. If the song is wrong after playback starts, say `nahi` or `wrong song`. Press Ctrl+C to stop.
+`python spotify_test.py --check` runs the automated checks and does not need Spotify keys. `python spotify_test.py --experiment` tries 5 songs and prints how many the window title confirmed. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper, such as `Reaper play song Liggi` or `Reaper Liggi gaana chalao`. Reaper opens Spotify search and tries to start the first song. It says the song started only if the window title confirms it. If it cannot start, it says `Sir, search khol diya hai, aap play daba do`. Pause, resume, next, and previous use Windows media keys. Press Ctrl+C to stop.
 
-A pass is the requested song playing in the Spotify desktop app.
+A pass is the requested song playing in the Spotify desktop app, confirmed by the window title.
 
 
 
