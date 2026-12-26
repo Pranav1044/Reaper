@@ -15,6 +15,7 @@ from core.speech_to_text import LANGUAGES
 DEFAULT_COMMANDS_FILE = "commands.json"
 PUNCTUATION = re.compile(r"[^\w\s\u0900-\u097F]+", re.UNICODE)
 SPACES = re.compile(r"\s+")
+CONTROL_ORDER = ("pause", "resume", "stop", "next", "previous")
 
 
 @dataclass
@@ -26,12 +27,15 @@ class RoutedCommand:
     transcript: str
     language: str | None = None
     wake_word_heard: bool = False
+    ignored: bool = False
+    needs_song: bool = False
+    reply: str = ""
     alternatives: list[str] = field(default_factory=list)
     conflict: list[str] = field(default_factory=list)
 
     @property
     def matched(self) -> bool:
-        return self.intent is not None and not self.conflict
+        return self.intent is not None and not self.conflict and not self.ignored
 
 
 def commands_path(config: dict[str, Any] | None = None) -> Path:
@@ -63,32 +67,160 @@ def contains_phrase(text: str, phrase: str) -> bool:
     return f" {phrase} " in f" {text} "
 
 
-def strip_wake_word(text: str, wake_words: list[str]) -> tuple[str, bool]:
+def remove_phrase(text: str, phrase: str) -> str:
+    if not phrase:
+        return text
+    return SPACES.sub(" ", f" {text} ".replace(f" {phrase} ", " ")).strip()
+
+
+def word_list(commands: dict[str, Any], key: str) -> list[str]:
+    values = []
+    for item in commands.get(key) or []:
+        normalized = normalize(str(item))
+        if normalized:
+            values.append(normalized)
+    values.sort(key=len, reverse=True)
+    return values
+
+
+def reply_text(commands: dict[str, Any], key: str) -> str:
+    replies = commands.get("replies") or {}
+    return str(replies.get(key) or "")
+
+
+def intent_spec(commands: dict[str, Any], intent: str) -> dict[str, Any]:
+    spec = (commands.get("intents") or {}).get(intent) or {}
+    return spec if isinstance(spec, dict) else {}
+
+
+def intent_phrases(commands: dict[str, Any], intent: str) -> list[str]:
+    phrases = []
+    for phrase in intent_spec(commands, intent).get("phrases") or []:
+        normalized = normalize(str(phrase))
+        if normalized:
+            phrases.append(normalized)
+    phrases.sort(key=len, reverse=True)
+    return phrases
+
+
+def intent_markers(commands: dict[str, Any], intent: str) -> list[str]:
+    markers = []
+    for marker in intent_spec(commands, intent).get("markers") or []:
+        normalized = normalize(str(marker))
+        if normalized:
+            markers.append(normalized)
+    markers.sort(key=len, reverse=True)
+    return markers
+
+
+def first_phrase(text: str, phrases: list[str]) -> str | None:
+    for phrase in phrases:
+        if contains_phrase(text, phrase):
+            return phrase
+    return None
+
+
+def has_song_word(text: str, commands: dict[str, Any]) -> bool:
+    return any(contains_phrase(text, word) for word in word_list(commands, "song_words"))
+
+
+def strip_fillers(text: str, commands: dict[str, Any]) -> str:
+    remaining = text
+    for filler in word_list(commands, "fillers"):
+        remaining = remove_phrase(remaining, filler)
+    return remaining
+
+
+def command_follows(remainder: str, commands: dict[str, Any]) -> bool:
+    if not remainder:
+        return False
+    for intent in (*CONTROL_ORDER, "play"):
+        if first_phrase(remainder, intent_phrases(commands, intent)):
+            return True
+        if intent in {"next", "previous"} and has_song_word(remainder, commands):
+            if first_phrase(remainder, intent_markers(commands, intent)):
+                return True
+    cleaned = strip_fillers(remainder, commands)
+    return bool(cleaned)
+
+
+def detect_wake_word(text: str, commands: dict[str, Any]) -> tuple[str, bool]:
+    remaining = text
     heard = False
-    remaining = f" {text} "
-    for wake in sorted((normalize(word) for word in wake_words), key=len, reverse=True):
-        if not wake:
-            continue
-        needle = f" {wake} "
-        if needle in remaining:
+    for wake in word_list(commands, "wake_words"):
+        if contains_phrase(remaining, wake):
             heard = True
-            remaining = remaining.replace(needle, " ")
-    return SPACES.sub(" ", remaining).strip(), heard
+            remaining = remove_phrase(remaining, wake)
 
+    if heard:
+        return remaining, True
 
-def phrase_entries(commands: dict[str, Any]) -> list[tuple[str, str, str]]:
-    entries: list[tuple[str, str, str]] = []
-    intents = commands.get("intents") or {}
-    for intent, spec in intents.items():
-        if not isinstance(spec, dict):
+    for mishearing in word_list(commands, "wake_mishearings"):
+        if not contains_phrase(remaining, mishearing):
             continue
-        action = str(spec.get("action") or intent)
-        for phrase in spec.get("phrases") or []:
-            normalized = normalize(str(phrase))
-            if normalized:
-                entries.append((normalized, str(intent), action))
-    entries.sort(key=lambda item: len(item[0]), reverse=True)
-    return entries
+        candidate = remove_phrase(remaining, mishearing)
+        if command_follows(candidate, commands):
+            return candidate, True
+    return remaining, False
+
+
+def play_song_name(text: str, commands: dict[str, Any]) -> str | None:
+    padded = f" {text} "
+    for prefix in word_list(commands, "play_song_prefixes"):
+        needle = f" {prefix} "
+        position = padded.find(needle)
+        if position < 0:
+            continue
+        before = padded[:position].strip()
+        after = padded[position + len(needle) :].strip()
+        if before and strip_fillers(before, commands):
+            continue
+        return after
+    return None
+
+
+def clean_song_query(text: str, commands: dict[str, Any], drop_song_words: bool) -> str:
+    remaining = text
+    if drop_song_words:
+        for word in word_list(commands, "song_words"):
+            remaining = remove_phrase(remaining, word)
+    for phrase in intent_phrases(commands, "play"):
+        remaining = remove_phrase(remaining, phrase)
+    return strip_fillers(remaining, commands)
+
+
+def make_result(
+    *,
+    intent: str | None,
+    action: str | None,
+    phrase: str | None,
+    song_query: str,
+    transcript: str,
+    language: str | None,
+    wake_word_heard: bool,
+    commands: dict[str, Any],
+    ignored: bool = False,
+) -> RoutedCommand:
+    needs_song = intent == "play" and not song_query
+    reply = ""
+    if ignored:
+        reply = ""
+    elif needs_song:
+        reply = reply_text(commands, "ask_song")
+    elif intent == "unsupported":
+        reply = reply_text(commands, "unsupported")
+    return RoutedCommand(
+        intent=intent,
+        action=action,
+        phrase=phrase,
+        song_query=song_query,
+        transcript=transcript,
+        language=language,
+        wake_word_heard=wake_word_heard,
+        ignored=ignored,
+        needs_song=needs_song,
+        reply=reply,
+    )
 
 
 def route_text(
@@ -97,33 +229,107 @@ def route_text(
     language: str | None = None,
 ) -> RoutedCommand:
     catalog = commands or load_commands()
-    wake_words = [str(word) for word in catalog.get("wake_words") or ["reaper", "रीपर"]]
     normalized = normalize(transcript)
-    remainder, wake_heard = strip_wake_word(normalized, wake_words)
+    remainder, wake_heard = detect_wake_word(normalized, catalog)
+    if not wake_heard:
+        return make_result(
+            intent=None,
+            action=None,
+            phrase=None,
+            song_query="",
+            transcript=transcript,
+            language=language,
+            wake_word_heard=False,
+            commands=catalog,
+            ignored=True,
+        )
 
-    for phrase, intent, action in phrase_entries(catalog):
-        if contains_phrase(remainder, phrase) or contains_phrase(normalized, phrase):
-            song_query = ""
-            if intent == "play":
-                song_query = SPACES.sub(" ", remainder.replace(phrase, " ")).strip()
-            return RoutedCommand(
+    for intent in ("pause", "resume", "stop"):
+        phrase = first_phrase(remainder, intent_phrases(catalog, intent))
+        if phrase:
+            spec = intent_spec(catalog, intent)
+            return make_result(
                 intent=intent,
-                action=action,
+                action=str(spec.get("action") or intent),
                 phrase=phrase,
-                song_query=song_query,
+                song_query="",
                 transcript=transcript,
                 language=language,
-                wake_word_heard=wake_heard,
+                wake_word_heard=True,
+                commands=catalog,
             )
 
-    return RoutedCommand(
-        intent=None,
-        action=None,
+    named_song = play_song_name(remainder, catalog)
+    if named_song is not None:
+        query = named_song
+        spec = intent_spec(catalog, "play")
+        return make_result(
+            intent="play",
+            action=str(spec.get("action") or "play"),
+            phrase=first_phrase(remainder, word_list(catalog, "play_song_prefixes")),
+            song_query=query,
+            transcript=transcript,
+            language=language,
+            wake_word_heard=True,
+            commands=catalog,
+        )
+
+    if has_song_word(remainder, catalog):
+        for intent in ("next", "previous"):
+            marker = first_phrase(remainder, intent_markers(catalog, intent))
+            phrase = first_phrase(remainder, intent_phrases(catalog, intent))
+            if marker or phrase:
+                spec = intent_spec(catalog, intent)
+                return make_result(
+                    intent=intent,
+                    action=str(spec.get("action") or intent),
+                    phrase=phrase or marker,
+                    song_query="",
+                    transcript=transcript,
+                    language=language,
+                    wake_word_heard=True,
+                    commands=catalog,
+                )
+
+    for intent in ("next", "previous"):
+        phrase = first_phrase(remainder, intent_phrases(catalog, intent))
+        if phrase:
+            spec = intent_spec(catalog, intent)
+            return make_result(
+                intent=intent,
+                action=str(spec.get("action") or intent),
+                phrase=phrase,
+                song_query="",
+                transcript=transcript,
+                language=language,
+                wake_word_heard=True,
+                commands=catalog,
+            )
+
+    play_phrase = first_phrase(remainder, intent_phrases(catalog, "play"))
+    if play_phrase:
+        query = clean_song_query(remainder, catalog, drop_song_words=True)
+        spec = intent_spec(catalog, "play")
+        return make_result(
+            intent="play",
+            action=str(spec.get("action") or "play"),
+            phrase=play_phrase,
+            song_query=query,
+            transcript=transcript,
+            language=language,
+            wake_word_heard=True,
+            commands=catalog,
+        )
+
+    return make_result(
+        intent="unsupported",
+        action="unsupported",
         phrase=None,
         song_query="",
         transcript=transcript,
         language=language,
-        wake_word_heard=wake_heard,
+        wake_word_heard=True,
+        commands=catalog,
     )
 
 
@@ -131,7 +337,7 @@ def route_alternatives(
     results: dict[str, list[dict[str, Any]]],
     commands: dict[str, Any] | None = None,
 ) -> RoutedCommand:
-    """Use every speech alternative. Do not trust the first transcript alone."""
+    """Use every speech alternative. Ignore transcripts that have no wake word."""
     catalog = commands or load_commands()
     heard: list[str] = []
     matches: list[RoutedCommand] = []
@@ -143,7 +349,7 @@ def route_alternatives(
                 continue
             heard.append(transcript)
             routed = route_text(transcript, catalog, language)
-            if routed.intent:
+            if routed.wake_word_heard:
                 matches.append(routed)
 
     if not matches:
@@ -154,8 +360,9 @@ def route_alternatives(
 
     intents = []
     for match in matches:
-        if match.intent not in intents:
-            intents.append(match.intent)
+        label = match.intent or "unsupported"
+        if label not in intents:
+            intents.append(label)
 
     chosen = matches[0]
     chosen.alternatives = heard
@@ -177,6 +384,8 @@ def log_route(result: RoutedCommand, config: dict[str, Any] | None = None) -> Pa
         f"action={result.action or 'none'} "
         f"phrase={result.phrase or ''} "
         f"query={result.song_query} "
+        f"ignored={result.ignored} "
+        f"reply={result.reply} "
         f"transcript={result.transcript}"
     )
     if result.conflict:

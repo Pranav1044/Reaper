@@ -1,30 +1,36 @@
 {
   "wake_words": ["reaper", "रीपर"],
+  "wake_mishearings": [
+    "repair",
+    "rip",
+    "ripa",
+    "report",
+    "repeat",
+    "kripa",
+    "kripya"
+  ],
+  "fillers": [
+    "aisa karo",
+    "zara",
+    "please",
+    "yaar",
+    "mera",
+    "meri",
+    "koi",
+    "wala",
+    "wali",
+    "do",
+    "na",
+    "ji",
+    "sir"
+  ],
+  "song_words": ["gaana", "gana", "gane", "song", "songs", "गाना", "गाने", "गीत"],
+  "play_song_prefixes": ["play song", "play the song", "put on"],
+  "replies": {
+    "ask_song": "Kaunsa gaana, sir?",
+    "unsupported": "Sorry sir, yeh abhi nahi aata"
+  },
   "intents": {
-    "play": {
-      "action": "play",
-      "phrases": [
-        "play song",
-        "play the song",
-        "play",
-        "put on",
-        "gaana chalao",
-        "gana chalao",
-        "gaana chala do",
-        "gana chala do",
-        "gaana baja do",
-        "gana baja do",
-        "gaana bajao",
-        "gana bajao",
-        "song chalao",
-        "song chala do",
-        "गाना चलाओ",
-        "गाना चला दो",
-        "गाना बजा दो",
-        "गाना बजाओ",
-        "गीत चलाओ"
-      ]
-    },
     "pause": {
       "action": "pause",
       "phrases": [
@@ -51,34 +57,13 @@
         "continue",
         "gaana wapas chalao",
         "gana wapas chalao",
+        "gaana wapas chala do",
+        "gana wapas chala do",
         "gaana phir se chalao",
         "gana phir se chalao",
         "गाना वापस चलाओ",
+        "गाना वापस चला दो",
         "गाना फिर से चलाओ"
-      ]
-    },
-    "next": {
-      "action": "next",
-      "phrases": [
-        "next song",
-        "next",
-        "skip song",
-        "skip",
-        "agla gaana",
-        "agla gana",
-        "अगला गाना"
-      ]
-    },
-    "previous": {
-      "action": "previous",
-      "phrases": [
-        "previous song",
-        "previous",
-        "last song",
-        "pichla gaana",
-        "pichla gana",
-        "pichhla gaana",
-        "पिछला गाना"
       ]
     },
     "stop": {
@@ -92,6 +77,94 @@
         "band ho ja",
         "बंद हो जाओ",
         "बंद हो जा"
+      ]
+    },
+    "next": {
+      "action": "next",
+      "markers": [
+        "koi aur",
+        "अगला",
+        "दूसरा",
+        "नया",
+        "agla",
+        "next",
+        "naya",
+        "dusra",
+        "doosra"
+      ],
+      "phrases": [
+        "next song",
+        "next gaana",
+        "next gana",
+        "skip song",
+        "agla gaana",
+        "agla gana",
+        "naya gaana",
+        "naya gana",
+        "dusra gaana",
+        "dusra gana",
+        "koi aur gaana",
+        "koi aur gana",
+        "अगला गाना",
+        "नया गाना",
+        "दूसरा गाना"
+      ]
+    },
+    "previous": {
+      "action": "previous",
+      "markers": [
+        "pehle wala",
+        "purane wala",
+        "purana wala",
+        "पिछला",
+        "pichhla",
+        "pichla",
+        "previous"
+      ],
+      "phrases": [
+        "previous song",
+        "previous gaana",
+        "previous gana",
+        "last song",
+        "pichla gaana",
+        "pichla gana",
+        "pichhla gaana",
+        "pichhla gana",
+        "pehle wala gaana",
+        "pehle wala gana",
+        "purane wala gaana",
+        "purane wala gana",
+        "purana wala gaana",
+        "purana wala gana",
+        "पिछला गाना"
+      ]
+    },
+    "play": {
+      "action": "play",
+      "phrases": [
+        "play song",
+        "play the song",
+        "play",
+        "put on",
+        "gaana chalao",
+        "gana chalao",
+        "gaana chala do",
+        "gana chala do",
+        "gaana baja do",
+        "gana baja do",
+        "gaana bajao",
+        "gana bajao",
+        "song chalao",
+        "song chala do",
+        "chala do",
+        "chalao",
+        "गाना चलाओ",
+        "गाना चला दो",
+        "गाना बजा दो",
+        "गाना बजाओ",
+        "गीत चलाओ",
+        "चला दो",
+        "चलाओ"
       ]
     }
   }

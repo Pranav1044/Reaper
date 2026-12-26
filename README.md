@@ -62,9 +62,9 @@ pip install -r requirements.txt
 python intent_test.py
 ```
 
-This step needs internet for speech recognition. The command phrases live in `commands.json`. Press Enter, then say one English or Hinglish command. The test prints the matched intent. English and Hinglish pairs should print the same intent. This step does not play Spotify. Press Ctrl+C to stop.
+This step needs internet for speech recognition. The command phrases, fillers, wake-word mishearings, and replies live in `commands.json`. Run `python intent_test.py --check` for the automated cases. For the microphone test, press Enter, then say one English or Hinglish command that starts with Reaper. The test prints the matched intent. English and Hinglish pairs should print the same intent. This step does not play Spotify. Press Ctrl+C to stop.
 
-A pass is English and Hinglish phrases reaching the same action.
+A pass is English and Hinglish phrases reaching the same action. Next, previous, pause, and resume win over play. A play command with no song asks `Kaunsa gaana, sir?`. A command with no wake word is ignored.
 
 
 

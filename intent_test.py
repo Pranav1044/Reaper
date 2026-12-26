@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from core.speech_to_text import transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
 
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "intent_test.wav"
+CASES_PATH = Path(__file__).resolve().parent / "intent_cases.json"
 DEFAULT_SECONDS = 6
 PAIR_CHECKS = (
     ("play", "Reaper play song Liggi", "Reaper Liggi gaana chalao"),
@@ -31,7 +33,11 @@ def print_route(result: RoutedCommand) -> None:
         print("CONFLICT: alternatives matched different actions: " + ", ".join(result.conflict))
         print("No action was chosen.")
         return
-    if not result.matched:
+    if result.ignored:
+        print("Intent: ignored")
+        print("Ignored: wake word was not heard.")
+        return
+    if not result.matched and result.intent != "unsupported":
         print("Intent: none")
         print("No matching command phrase was found.")
         return
@@ -40,7 +46,31 @@ def print_route(result: RoutedCommand) -> None:
     print(f"Matched phrase: {result.phrase}")
     if result.intent == "play":
         print(f"Song query: {result.song_query or '(none)'}")
+    if result.reply:
+        print(f"Reply: {result.reply}")
     print(f"Wake word heard: {'yes' if result.wake_word_heard else 'no'}")
+
+
+def load_cases() -> list[dict]:
+    with CASES_PATH.open(encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, list):
+        raise RuntimeError(f"Intent cases file is not a list: {CASES_PATH}")
+    return data
+
+
+def case_matches(result: RoutedCommand, case: dict) -> list[str]:
+    problems: list[str] = []
+    expected_intent = case.get("intent")
+    if result.intent != expected_intent:
+        problems.append(f"intent {result.intent!r} != {expected_intent!r}")
+    if "song_query" in case and result.song_query != case["song_query"]:
+        problems.append(f"song query {result.song_query!r} != {case['song_query']!r}")
+    if "reply" in case and result.reply != case["reply"]:
+        problems.append(f"reply {result.reply!r} != {case['reply']!r}")
+    if "ignored" in case and result.ignored != bool(case["ignored"]):
+        problems.append(f"ignored {result.ignored!r} != {bool(case['ignored'])!r}")
+    return problems
 
 
 def run_pair_checks() -> int:
@@ -60,10 +90,22 @@ def run_pair_checks() -> int:
         if not same:
             failed += 1
             print(f"    English routed to {english_route.intent}, Hinglish routed to {hinglish_route.intent}")
+
+    print("Checking automated routing cases...")
+    for case in load_cases():
+        result = route_text(str(case["text"]), commands)
+        problems = case_matches(result, case)
+        status = "PASS" if not problems else "FAIL"
+        print(f"  {status}: {case['text']!r} -> {result.intent}")
+        if problems:
+            failed += 1
+            for problem in problems:
+                print(f"    {problem}")
     if failed:
-        print(f"FAIL: {failed} phrase pair(s) did not reach the same action.")
+        print(f"FAIL: {failed} routing check(s) failed.")
         return 1
     print("PASS: every English and Hinglish pair reached the same action.")
+    print("PASS: every automated routing case matched.")
     return 0
 
 
@@ -71,6 +113,8 @@ def test_text(text: str) -> int:
     result = route_text(text)
     log_route(result)
     print_route(result)
+    if result.ignored or result.intent == "unsupported" or result.needs_song:
+        return 0
     return 0 if result.matched else 1
 
 
