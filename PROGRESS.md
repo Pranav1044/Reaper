@@ -31,6 +31,8 @@ Ad-check fix branch: `cursor/reaper-ad-check-fix-3e3f`
 
 Ad-capture branch: `cursor/reaper-ad-capture-3e3f`
 
+Ad-detect branch: `cursor/reaper-ad-detect-3e3f`
+
 ## How to run and test
 
 Use Windows PowerShell in the Reaper folder.
@@ -98,8 +100,8 @@ Pass: English and Hinglish phrases reach the same action.
 
 ```powershell
 git fetch origin
-git checkout cursor/reaper-ad-capture-3e3f
-git pull origin cursor/reaper-ad-capture-3e3f
+git checkout cursor/reaper-ad-detect-3e3f
+git pull origin cursor/reaper-ad-detect-3e3f
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python spotify_test.py --check
@@ -123,6 +125,7 @@ Pass: the requested song opens on YouTube Music in the default browser, on the m
 - On 26 Dec 2026 the ad-skip test on this Cloud Agent VM opened the Believer watch URL, but the YouTube Music player stayed idle at 0:00. No real ad appeared, so Skip could not be tested on a live ad here. The laptop test still needs a real ad.
 - On 26 Dec 2026 Chrome on this VM opened the Believer watch URL and Google showed an unusual-traffic check. Windows UI Automation could see that Chrome page, including `I'm not a robot`. No ad played, so the Skip button was not visible and was not clicked. The ad watcher ran for 12 seconds with 0 failed checks. Chrome was left signed out, and it was not set as the default browser.
 - On 26 Dec 2026 the capture test on this VM wrote `logs/ad_capture.log` with the Chrome page elements and left out bookmarks, tabs, and the profile name. No ad appeared, so ad detection was not changed from a live ad log. The laptop capture still needs a real ad.
+- The laptop capture log was not on this VM. Ad detection was updated from the capture evidence: Sponsored text, `Video will play after ad`, `My Ad Center`, and a Skip button on the second ad about 20 seconds after the first began. `python spotify_test.py --check` replayed that sequence and found the ad and Skip. The live watch on this VM logged `ad=no skip=no` every second and saw 0 ads, because playback did not start.
 
 ## Decisions
 
@@ -192,7 +195,7 @@ Pass: the requested song opens on YouTube Music in the default browser, on the m
 - Play song finds the matching YouTube Music song and opens `https://music.youtube.com/watch?v=...` in the default browser. No new library was added. Search uses YouTube Music's public web search, and the watch URL is confirmed with YouTube oEmbed.
 - After play, Reaper watches the YouTube Music window about once a second while music is playing, including later songs. When an ad starts, it says `Abhi ad chal raha hai` once per ad break. As soon as YouTube's own Skip button appears, it presses that button and clicks nothing else. It does not block, mute, speed up, or seek through ads. Unskippable ads play fully.
 - The Skip press uses Windows UI Automation with focus stealing turned off, so it does not move the mouse. `comtypes` and `pywin32` were already in the project. No new library was added.
-- The ad watcher starts COM on its own thread, starts as soon as the song URL is opened, and finds the browser window and the Skip button again on every check. A visible `Skip`, `Skip Ad`, or `Skip Ads` is pressed even when ad detection did not flag an ad. Matching ignores case. `Next` is never pressed. Skip is checked on every named page element, not only Button controls. One failed check is retried quietly. The error is logged once, not every second. After 10 failed checks in a row, Reaper says `Sir, ad check nahi ho pa raha`.
+- The ad watcher reads the YouTube Music page the same way capture mode does. An ad is playing when a text element starts with `Sponsored`, or the page says `Video will play after ad`, or a `My Ad Center` button is present. Skip is a button named exactly `Skip`. The watcher presses it with Invoke, then checks that it disappeared. If it is still there, the watcher logs the error and retries. The media session title is not used, because during an ad it shows the ad title. Watching continues between two ads, including when the first ad has no Skip button. One failed check is retried quietly. The error is logged once, not every second. After 10 failed checks in a row, Reaper says `Sir, ad check nahi ho pa raha`.
 - The error `(-2147220991, An event was unable to invoke any of the subscribers)` was reproduced on `CurrentName` and `CurrentIsEnabled`. Windows prints that COM text for this code. UI Automation uses the same code when the element is gone, which happens when the page rebuilds.
 - `"auto_skip_ads": true` in `config.json` turns this on. Set it to `false` to leave ads alone.
 - Watching stops when music stops or when Pranav says `Reaper stop`.
