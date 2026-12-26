@@ -179,6 +179,29 @@ def play_song_name(text: str, commands: dict[str, Any]) -> str | None:
     return None
 
 
+def forget_song_query(text: str, commands: dict[str, Any]) -> str:
+    remaining = text
+    for phrase in (
+        "forget this song",
+        "forget the song",
+        "forget song",
+        "ye gaana bhool jao",
+        "ye gana bhool jao",
+        "yeh gaana bhool jao",
+        "bhool jao",
+        "यह गाना भूल जाओ",
+        "ये गाना भूल जाओ",
+        "भूल जाओ",
+    ):
+        remaining = remove_phrase(remaining, phrase)
+    for word in ("ye", "yeh", "this", "the", "song", *word_list(commands, "song_words")):
+        remaining = remove_phrase(remaining, word)
+    remaining = strip_fillers(remaining, commands)
+    if remaining in {"ye", "yeh", "this", "that"}:
+        return ""
+    return remaining
+
+
 def clean_song_query(text: str, commands: dict[str, Any], drop_song_words: bool) -> str:
     remaining = text
     if drop_song_words:
@@ -252,7 +275,7 @@ def route_text(
                 intent=intent,
                 action=str(spec.get("action") or intent),
                 phrase=phrase,
-                song_query="",
+                song_query=forget_song_query(remainder, catalog) if intent == "forget_song" else "",
                 transcript=transcript,
                 language=language,
                 wake_word_heard=True,
@@ -365,6 +388,11 @@ def route_alternatives(
             intents.append(label)
 
     chosen = matches[0]
+    for intent in ("stop", "forget_song", "wrong_song"):
+        preferred = next((match for match in matches if match.intent == intent), None)
+        if preferred is not None:
+            chosen = preferred
+            break
     chosen.alternatives = heard
     if len(intents) > 1:
         chosen.conflict = intents

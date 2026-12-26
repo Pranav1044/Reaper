@@ -13,7 +13,7 @@ from core.config import ensure_local_config
 from core.intent import load_commands, log_route, play_song_queries, route_alternatives, route_text
 from core.media_session import current_session, session_label
 from core.song_match import SongDecision, Track, choose_song, interpret_answer
-from core.song_memory import empty_memory
+from core.song_memory import empty_memory, forget_song, forgotten_reply, load_memory, remember_song, save_memory
 from skills.ytmusic_controls import player_buttons, player_status, press_player
 from core.playback import apply_control, planned_control
 from core.speech_to_text import transcribe_wav
@@ -506,6 +506,93 @@ def run_checks() -> int:
         print("  FAIL: ye gaana bhool jao did not route to forget_song")
     else:
         print("  PASS: ye gaana bhool jao routes to forget_song")
+    named_forget = route_text("Reaper forget song hope", commands)
+    if named_forget.intent != "forget_song" or named_forget.song_query != "hope":
+        failed += 1
+        print(f"  FAIL: forget song hope routed to {named_forget.intent!r} query {named_forget.song_query!r}")
+    else:
+        print("  PASS: forget song hope routes to forget_song before play")
+    spelling_forget = route_text("Reaper hope bhool jao", commands)
+    if spelling_forget.intent != "forget_song" or spelling_forget.song_query != "hope":
+        failed += 1
+        print(f"  FAIL: hope bhool jao routed to {spelling_forget.intent!r} query {spelling_forget.song_query!r}")
+    else:
+        print("  PASS: hope bhool jao forgets that song")
+    mixed = route_alternatives(
+        {
+            "en-IN": [
+                {"transcript": "Reaper play song hope"},
+                {"transcript": "Reaper galat gaana"},
+            ]
+        },
+        commands,
+    )
+    if mixed.intent != "wrong_song":
+        failed += 1
+        print(f"  FAIL: mixed alternatives chose {mixed.intent!r}")
+    else:
+        print("  PASS: galat gaana wins over a play alternative")
+
+    print("Checking forget removes every spelling of the last song...")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "song_memory.json"
+        memory = empty_memory()
+        memory["songs"] = {
+            "hop": {
+                "song": "hop",
+                "artist": "Wrong Artist",
+                "url": "https://music.youtube.com/watch?v=hope1",
+                "video_id": "hope1",
+                "aliases": ["hop"],
+            },
+            "hope": {
+                "song": "Hope",
+                "artist": "Wrong Artist",
+                "url": "https://music.youtube.com/watch?v=hope1",
+                "video_id": "hope1",
+                "aliases": ["hope"],
+            },
+        }
+        memory["last"] = "hope"
+        save_memory(memory, path)
+        before = load_memory(path)
+        removed = forget_song("", path)
+        after = load_memory(path)
+        if before.get("last") != "hope" or "hop" not in (before.get("songs") or {}):
+            failed += 1
+            print("  FAIL: test memory was not saved under hop and hope")
+        elif after.get("songs"):
+            failed += 1
+            print(f"  FAIL: leftover saved songs {after.get('songs')}")
+        elif not removed:
+            failed += 1
+            print("  FAIL: forget last removed nothing")
+        else:
+            print("  PASS: forget last removes hop and hope")
+        missing = forget_song("hope", path)
+        if forgotten_reply(missing) != "Sir, woh gaana saved nahi tha":
+            failed += 1
+            print(f"  FAIL: missing forget reply was {forgotten_reply(missing)!r}")
+        else:
+            print("  PASS: missing song says it was not saved")
+        remember_song("Hope", "Wrong Artist", "https://music.youtube.com/watch?v=hope1", "hope1", path, heard="hop")
+        named_removed = forget_song("hope", path)
+        if not named_removed or load_memory(path).get("songs"):
+            failed += 1
+            print("  FAIL: forget song hope did not remove the saved song")
+        else:
+            print("  PASS: forget song hope removes the saved song")
+            print(f"  PASS: removed reply {forgotten_reply(named_removed)!r}")
+
+    rejected = choose_song(["hope"], catalog, commands, memory=empty_memory(), reject_artist="Wrong Artist")
+    first_artist = rejected.options[0].artist_label if rejected.options else ""
+    if rejected.action == "ask_choice" and first_artist != "Wrong Artist":
+        print("  PASS: galat gaana does not offer the rejected artist first")
+    else:
+        failed += 1
+        print(f"  FAIL: rejected artist was offered first as {first_artist!r}")
 
     print("Checking control replies...")
     replies = commands.get("replies") or {}
@@ -653,8 +740,8 @@ def test_text(text: str, play: bool) -> int:
         if not play:
             print("Would forget the saved song.")
             return 0
-        forgotten = connect_client().forget_last()
-        speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+        forgotten = connect_client().forget_last(result.song_query)
+        speak_or_print(str(forgotten.get("reply") or "Sir, woh gaana saved nahi tha"))
         return 0
     if result.intent == "wrong_song":
         if not play:
@@ -727,8 +814,8 @@ def test_microphone(seconds: float) -> int:
                 print()
                 continue
             if routed.intent == "forget_song":
-                forgotten = client.forget_last()
-                speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+                forgotten = client.forget_last(routed.song_query)
+                speak_or_print(str(forgotten.get("reply") or "Sir, woh gaana saved nahi tha"))
                 print()
                 continue
             if routed.intent == "wrong_song":

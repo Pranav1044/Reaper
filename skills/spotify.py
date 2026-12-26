@@ -9,7 +9,7 @@ from core.config import load_config
 from core.intent import load_commands
 from core.playback import apply_control
 from core.song_match import SongDecision, Track, choose_song, split_song_artist
-from core.song_memory import forget_song, lookup_saved, remember_song
+from core.song_memory import forget_song, forgotten_reply, lookup_saved, remember_song
 from skills.ytmusic import YouTubeMusicClient, YouTubeMusicError
 
 SpotifyError = YouTubeMusicError
@@ -60,8 +60,13 @@ class SpotifyClient:
             raise SpotifyError("YouTube Music is not ready.")
         return self.ytmusic
 
-    def choose(self, queries: list[str], memory: dict[str, Any] | None = None) -> SongDecision:
-        return choose_song(queries, self, load_commands(), memory=memory)
+    def choose(
+        self,
+        queries: list[str],
+        memory: dict[str, Any] | None = None,
+        reject_artist: str = "",
+    ) -> SongDecision:
+        return choose_song(queries, self, load_commands(), memory=memory, reject_artist=reject_artist)
 
     def play_query(
         self,
@@ -110,11 +115,12 @@ class SpotifyClient:
         queries: list[str] | None = None,
         speak=None,
         listen=None,
+        reject_artist: str = "",
     ) -> dict[str, Any]:
         search_queries = [item for item in (queries or [query]) if str(item).strip()]
         if not search_queries and query.strip():
             search_queries = [query]
-        decision = self.choose(search_queries)
+        decision = self.choose(search_queries, reject_artist=reject_artist)
         if decision.action == "play" and decision.track is not None:
             played = self.play_saved_or_track(
                 decision.track,
@@ -215,11 +221,17 @@ class SpotifyClient:
             str(played.get("artist") or ""),
             str(played.get("url") or ""),
             str(played.get("video_id") or ""),
+            heard=str(played.get("query") or ""),
         )
 
-    def forget_last(self) -> dict[str, Any]:
-        removed = forget_song()
-        return {"removed": bool(removed), "song": (removed or {}).get("song") or ""}
+    def forget_last(self, query: str = "") -> dict[str, Any]:
+        removed = forget_song(query)
+        return {
+            "removed": bool(removed),
+            "song": (removed or {}).get("song") or "",
+            "artist": (removed or {}).get("artist") or "",
+            "reply": forgotten_reply(removed),
+        }
 
     def replay_after_wrong(self, speak=None, listen=None) -> dict[str, Any]:
         from core.song_memory import load_memory
@@ -227,15 +239,30 @@ class SpotifyClient:
         memory = load_memory()
         last = str(memory.get("last") or "")
         saved = lookup_saved(last, memory) if last else None
+        if saved is None and last:
+            saved = (memory.get("songs") or {}).get(last)
         song = str((saved or {}).get("song") or last)
-        self.forget_last()
+        artist = str((saved or {}).get("artist") or "")
+        forgotten = self.forget_last()
+        try:
+            self.control("pause")
+        except Exception:
+            pass
+        if speak and forgotten.get("reply"):
+            speak(str(forgotten.get("reply")))
         if not song:
             return {
                 "action": "not_found",
-                "reply": "Kaunsa gaana, sir?",
+                "reply": forgotten.get("reply") or "Sir, woh gaana saved nahi tha",
                 "opened": False,
             }
-        return self.play_query_with_choice(song, open_browser=True, speak=speak, listen=listen)
+        return self.play_query_with_choice(
+            song,
+            open_browser=True,
+            speak=speak,
+            listen=listen,
+            reject_artist=artist,
+        )
 
     def play_track(
         self,

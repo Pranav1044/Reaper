@@ -508,8 +508,8 @@ def test_text(text: str, play: bool) -> int:
         if not play:
             print("Would forget the saved song.")
             return 0
-        forgotten = connect_client().forget_last()
-        speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+        forgotten = connect_client().forget_last(result.song_query)
+        speak_or_print(str(forgotten.get("reply") or "Sir, woh gaana saved nahi tha"))
         return 0
     if result.intent == "wrong_song":
         if not play:
@@ -594,8 +594,8 @@ def test_microphone(seconds: float) -> int:
                 print()
                 continue
             if routed.intent == "forget_song":
-                forgotten = client.forget_last()
-                speak_or_print("Theek hai sir, bhool gayi" if forgotten.get("removed") else "Kaunsa gaana, sir?")
+                forgotten = client.forget_last(routed.song_query)
+                speak_or_print(str(forgotten.get("reply") or "Sir, woh gaana saved nahi tha"))
                 print()
                 continue
             if routed.intent == "wrong_song":

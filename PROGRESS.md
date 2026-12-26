@@ -76,7 +76,7 @@ Step 4 passed on the laptop: the replies sounded cheerful and natural, and Reape
 - After a successful open, the song, artist, and video link are saved in `cache/song_memory.json`. That file stays out of git.
 - The next request plays the saved song directly. Small speech mistakes such as `hop` for `hope` still match. Two close saved songs ask again.
 - `Play <song> by <artist>` plays that artist and updates the saved choice.
-- `Galat gaana` or `artist badlo` removes the saved choice and asks again. `Ye gaana bhool jao` deletes it.
+- `Galat gaana` or `artist badlo` forgets the last played song, including spellings such as `hop` and `hope`, stops that song, and asks again without offering the rejected artist first. `Ye gaana bhool jao`, `forget song <name>`, and `<name> bhool jao` delete it. Reaper says what was removed, or `Sir, woh gaana saved nahi tha`.
 - If a saved link no longer works, Reaper searches again.
 - The 26 Dec 2026 YouTube Music experiment chose **5/5** songs:
   - Tum Hi Ho by Arijit Singh: `Tum Hi Ho` (Arijit Singh) `https://music.youtube.com/watch?v=fsiPzT50ZiM`
@@ -218,7 +218,7 @@ python controls_test.py --live
 python controls_test.py
 ```
 
-`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which artist, answer immediately with the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` asks again. `Reaper ye gaana bhool jao` deletes the saved song.
+`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which artist, answer immediately with the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` forgets that song, stops it, and asks again without offering the rejected artist first. `Reaper ye gaana bhool jao`, `Reaper forget song Hope`, or `Reaper Hope bhool jao` deletes the saved song.
 
 Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing. The which-one answer works without Enter and without Reaper. The first play of an unsaved song asks, and the second play uses the saved choice.
 

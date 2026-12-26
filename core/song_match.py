@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Protocol
 
-from core.config import PROJECT_ROOT
 from core.intent import contains_phrase, load_commands, normalize, word_list
 
 STRONG_SCORE = 0.84
 GOOD_SCORE = 0.70
 ASK_SCORE = 0.55
 CLEAR_GAP = 0.08
-CHOICES_PATH = PROJECT_ROOT / "cache" / "song_choices.json"
 VERSION_WORDS = (
     "remix",
     "mix",
@@ -236,6 +233,7 @@ def decide_from_ranked(
     liked_ids: set[str] | None = None,
     recent_ids: set[str] | None = None,
     saved_ids: set[str] | None = None,
+    reject_artist: str = "",
 ) -> SongDecision:
     liked = liked_ids or set()
     recent = recent_ids or set()
@@ -261,6 +259,26 @@ def decide_from_ranked(
             guesses=guesses,
             ranked=ranked,
         )
+
+    rejected = normalize(reject_artist)
+    if rejected:
+        kept = [
+            item
+            for item in songs
+            if not any(similarity(rejected, normalize(artist)) >= 0.80 for artist in item.track.artists)
+        ]
+        if kept:
+            songs = kept
+        else:
+            return SongDecision(
+                action="ask_choice",
+                track=None,
+                options=[],
+                reply="Kaunsa artist, sir? Doosra artist ka naam bolo.",
+                reason="rejected artist is not offered first",
+                guesses=guesses,
+                ranked=ranked,
+            )
 
     options = [item.track for item in songs[:2]]
     if len(options) == 1:
@@ -346,6 +364,7 @@ def choose_song(
     commands: dict[str, Any] | None = None,
     saved_choices: dict[str, str] | None = None,
     memory: dict[str, Any] | None = None,
+    reject_artist: str = "",
 ) -> SongDecision:
     catalog = commands or load_commands()
     guesses = [split_song_artist(query, catalog) for query in queries if normalize(query)]
@@ -379,6 +398,7 @@ def choose_song(
         liked_ids=set(),
         recent_ids=set(),
         saved_ids=set(),
+        reject_artist=reject_artist,
     )
 
 

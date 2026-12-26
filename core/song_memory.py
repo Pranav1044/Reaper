@@ -19,6 +19,15 @@ def empty_memory() -> dict[str, Any]:
     return {"songs": {}, "last": ""}
 
 
+def _aliases(item: dict[str, Any], key: str = "") -> list[str]:
+    values: list[str] = []
+    for raw in [key, item.get("song"), *(item.get("aliases") or [])]:
+        text = normalize(str(raw or ""))
+        if text and text not in values:
+            values.append(text)
+    return values
+
+
 def load_memory(path: Path | None = None) -> dict[str, Any]:
     target = path or MEMORY_PATH
     if not target.exists():
@@ -32,7 +41,7 @@ def load_memory(path: Path | None = None) -> dict[str, Any]:
     songs = data.get("songs")
     if not isinstance(songs, dict):
         songs = {}
-    cleaned: dict[str, dict[str, str]] = {}
+    cleaned: dict[str, dict[str, Any]] = {}
     for key, item in songs.items():
         if not isinstance(item, dict):
             continue
@@ -41,11 +50,13 @@ def load_memory(path: Path | None = None) -> dict[str, Any]:
         url = str(item.get("url") or "").strip()
         video_id = str(item.get("video_id") or "").strip()
         if song and url:
-            cleaned[normalize(str(key) or song)] = {
+            cleaned_key = normalize(str(key) or song)
+            cleaned[cleaned_key] = {
                 "song": song,
                 "artist": artist,
                 "url": url,
                 "video_id": video_id,
+                "aliases": _aliases(item, cleaned_key),
             }
     return {"songs": cleaned, "last": normalize(str(data.get("last") or ""))}
 
@@ -76,33 +87,104 @@ def remember_song(
     url: str,
     video_id: str = "",
     path: Path | None = None,
+    heard: str = "",
 ) -> dict[str, Any]:
     memory = load_memory(path)
     key = normalize(song)
+    aliases = _aliases({"song": song, "aliases": [heard, song]}, key)
+    same_keys = [
+        existing_key
+        for existing_key, item in memory["songs"].items()
+        if _same_saved_song(
+            {"song": song, "artist": artist, "url": url, "video_id": video_id, "aliases": aliases},
+            existing_key,
+            item,
+        )
+    ]
+    for existing_key in same_keys:
+        previous = memory["songs"].pop(existing_key)
+        for alias in _aliases(previous, existing_key):
+            if alias not in aliases:
+                aliases.append(alias)
     memory["songs"][key] = {
         "song": song,
         "artist": artist,
         "url": url,
         "video_id": video_id,
+        "aliases": aliases,
     }
     memory["last"] = key
     save_memory(memory, path)
     return memory
 
 
-def forget_song(query: str = "", path: Path | None = None) -> dict[str, str] | None:
+def _same_saved_song(target: dict[str, Any], key: str, item: dict[str, Any]) -> bool:
+    target_id = str(target.get("video_id") or "")
+    item_id = str(item.get("video_id") or "")
+    if target_id and item_id and target_id == item_id:
+        return True
+    target_url = str(target.get("url") or "")
+    item_url = str(item.get("url") or "")
+    if target_url and item_url and target_url == item_url:
+        return True
+    target_artist = normalize(str(target.get("artist") or ""))
+    item_artist = normalize(str(item.get("artist") or ""))
+    if target_artist and item_artist and target_artist != item_artist:
+        return False
+    target_names = _aliases(target, str(target.get("song") or ""))
+    item_names = _aliases(item, key)
+    for left in target_names:
+        for right in item_names:
+            if similarity(left, right) >= SAVED_MATCH:
+                return True
+    return False
+
+
+def _resolve_forget_key(query: str, memory: dict[str, Any]) -> str:
+    songs = memory.get("songs") or {}
+    heard = normalize(query)
+    if heard:
+        if heard in songs:
+            return heard
+        for key, item in songs.items():
+            if heard in _aliases(item, key):
+                return key
+        match = lookup_saved(heard, memory)
+        if match is not None:
+            return str(match.get("key") or "")
+        return ""
+    last = str(memory.get("last") or "")
+    if last and last in songs:
+        return last
+    if last:
+        match = lookup_saved(last, memory)
+        if match is not None:
+            return str(match.get("key") or "")
+    return ""
+
+
+def forget_song(query: str = "", path: Path | None = None) -> dict[str, Any] | None:
     memory = load_memory(path)
-    key = normalize(query) if query else str(memory.get("last") or "")
-    match = lookup_saved(key, memory) if key else None
-    if match is None and memory.get("last"):
-        match = lookup_saved(str(memory.get("last")), memory)
-    if match is None:
+    song_key = _resolve_forget_key(query, memory)
+    if not song_key or song_key not in memory["songs"]:
         return None
-    song_key = normalize(str(match.get("key") or match.get("song") or ""))
-    removed = memory["songs"].pop(song_key, None)
-    if memory.get("last") == song_key:
+    target = dict(memory["songs"][song_key])
+    removed_keys = [
+        key
+        for key, item in memory["songs"].items()
+        if key == song_key or _same_saved_song(target, key, item)
+    ]
+    removed = None
+    for key in removed_keys:
+        item = memory["songs"].pop(key, None)
+        if key == song_key:
+            removed = item
+    if memory.get("last") in removed_keys or memory.get("last") == song_key:
         memory["last"] = ""
     save_memory(memory, path)
+    if removed is None:
+        return None
+    removed["removed_keys"] = removed_keys
     return removed
 
 
@@ -122,8 +204,8 @@ def rank_saved(query: str, memory: dict[str, Any] | None = None) -> list[dict[st
         return []
     ranked: list[dict[str, Any]] = []
     for key, item in (catalog.get("songs") or {}).items():
-        song = str(item.get("song") or key)
-        score = max(similarity(heard, song), similarity(heard, str(key)))
+        names = _aliases(item, str(key))
+        score = max((similarity(heard, name) for name in names), default=0.0)
         if score < SAVED_MATCH:
             continue
         ranked.append({**item, "key": key, "score": score})
@@ -138,3 +220,15 @@ def close_saved_matches(query: str, memory: dict[str, Any] | None = None) -> lis
     if (float(ranked[0]["score"]) - float(ranked[1]["score"])) < SAVED_GAP:
         return ranked[:2]
     return []
+
+
+def forgotten_reply(removed: dict[str, Any] | None) -> str:
+    if not removed:
+        return "Sir, woh gaana saved nahi tha"
+    song = str(removed.get("song") or "").strip()
+    artist = str(removed.get("artist") or "").strip()
+    if song and artist:
+        return f"Hata diya sir: {song} by {artist}"
+    if song:
+        return f"Hata diya sir: {song}"
+    return "Hata diya sir"
