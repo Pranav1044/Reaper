@@ -27,7 +27,7 @@ logs/
 recordings/
 *.wav
 
-# Offline Vosk model, downloaded on first Step 2 run
+# Offline Vosk models, downloaded on first Step 2 run
 models/
 
 # OS

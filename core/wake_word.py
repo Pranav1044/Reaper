@@ -1,4 +1,4 @@
-"""Offline wake-word detection for Reaper, using Vosk."""
+"""Offline wake-word detection for Reaper, using English and Hindi Vosk models."""
 
 from __future__ import annotations
 
@@ -11,45 +11,103 @@ from vosk import KaldiRecognizer, Model, SetLogLevel
 
 SAMPLE_RATE = 16000
 WAKE_WORD = "reaper"
-MODEL_NAME = "vosk-model-small-en-us-0.15"
-MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
-GRAMMAR = '["reaper", "[unk]"]'
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-MODEL_DIR = PROJECT_ROOT / "models" / MODEL_NAME
+MODELS_DIR = PROJECT_ROOT / "models"
+
+MODEL_SPECS = (
+    {
+        "label": "English",
+        "name": "vosk-model-small-en-us-0.15",
+        "grammar": '["reaper", "[unk]"]',
+        "wake_forms": {"reaper"},
+    },
+    {
+        "label": "Hindi",
+        "name": "vosk-model-small-hi-0.22",
+        "grammar": '["रीपर", "[unk]"]',
+        "wake_forms": {"रीपर"},
+    },
+)
 
 
-def ensure_model(model_dir: Path = MODEL_DIR) -> Path:
-    if (model_dir / "am" / "final.mdl").exists():
-        return model_dir
+def model_dir(model_name: str) -> Path:
+    return MODELS_DIR / model_name
 
-    model_dir.parent.mkdir(parents=True, exist_ok=True)
-    zip_path = model_dir.parent / f"{MODEL_NAME}.zip"
-    print(f"Downloading the offline wake-word model to {zip_path} ...")
-    urlretrieve(MODEL_URL, zip_path)
-    print("Unpacking the wake-word model...")
+
+def ensure_model(model_name: str) -> Path:
+    destination = model_dir(model_name)
+    if (destination / "am" / "final.mdl").exists():
+        return destination
+
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    zip_path = MODELS_DIR / f"{model_name}.zip"
+    url = f"https://alphacephei.com/vosk/models/{model_name}.zip"
+    print(f"Downloading the {model_name} model...")
+    urlretrieve(url, zip_path)
+    print(f"Unpacking {model_name}...")
     with zipfile.ZipFile(zip_path, "r") as archive:
-        archive.extractall(model_dir.parent)
+        archive.extractall(MODELS_DIR)
     zip_path.unlink(missing_ok=True)
 
-    if not (model_dir / "am" / "final.mdl").exists():
-        raise RuntimeError(f"The Vosk model was not found after download: {model_dir}")
-    return model_dir
+    if not (destination / "am" / "final.mdl").exists():
+        raise RuntimeError(f"The Vosk model was not found after download: {destination}")
+    return destination
 
 
-def load_recognizer(sample_rate: int = SAMPLE_RATE) -> KaldiRecognizer:
-    SetLogLevel(-1)
-    model = Model(str(ensure_model()))
-    recognizer = KaldiRecognizer(model, sample_rate, GRAMMAR)
-    recognizer.SetWords(True)
-    return recognizer
-
-
-def text_has_wake_word(text: str) -> bool:
-    words = [part.strip("[]").lower() for part in text.split()]
-    return WAKE_WORD in words
+def ensure_models() -> None:
+    for spec in MODEL_SPECS:
+        ensure_model(spec["name"])
 
 
 def result_text(payload: str) -> str:
     data = json.loads(payload)
     return str(data.get("text") or data.get("partial") or "").strip()
+
+
+def text_has_wake_word(text: str, wake_forms: set[str] | None = None) -> bool:
+    forms = wake_forms or {"reaper", "रीपर"}
+    words = [part.strip("[]") for part in text.split()]
+    lowered = [word.lower() for word in words]
+    return any(form in words or form in lowered for form in forms)
+
+
+class WakeWordEngine:
+    def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
+        SetLogLevel(-1)
+        ensure_models()
+        self._recognizers: list[tuple[dict, KaldiRecognizer]] = []
+        for spec in MODEL_SPECS:
+            model = Model(str(model_dir(spec["name"])))
+            recognizer = KaldiRecognizer(model, sample_rate, spec["grammar"])
+            recognizer.SetWords(True)
+            self._recognizers.append((spec, recognizer))
+
+    def accept(self, chunk: bytes) -> tuple[bool, list[str]]:
+        detected = False
+        heard: list[str] = []
+        for spec, recognizer in self._recognizers:
+            if not recognizer.AcceptWaveform(chunk):
+                continue
+            text = result_text(recognizer.Result())
+            if not text:
+                continue
+            heard.append(f"{spec['label']}: {text}")
+            if text_has_wake_word(text, spec["wake_forms"]):
+                detected = True
+        return detected, heard
+
+    def finish(self) -> tuple[bool, list[str]]:
+        detected = False
+        heard: list[str] = []
+        for spec, recognizer in self._recognizers:
+            text = result_text(recognizer.FinalResult())
+            if not text:
+                continue
+            heard.append(f"{spec['label']}: {text}")
+            if text_has_wake_word(text, spec["wake_forms"]):
+                detected = True
+        return detected, heard
+
+    def reset(self) -> None:
+        for _, recognizer in self._recognizers:
+            recognizer.Reset()

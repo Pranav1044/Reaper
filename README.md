@@ -22,6 +22,6 @@ pip install -r requirements.txt
 python wake_test.py
 ```
 
-The first run downloads the offline Vosk model. Say “Reaper” a few times, then talk normally without saying Reaper. Press Ctrl+C to stop.
+The first run downloads the offline English and Hindi Vosk models. Say “Reaper” a few times, then talk normally in English or Hindi without saying Reaper. Press Ctrl+C to stop.
 
 A pass is “Reaper” printed as DETECTED, while ordinary speech is ignored.

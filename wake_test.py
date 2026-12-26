@@ -9,31 +9,28 @@ import wave
 from pathlib import Path
 
 from core.mic_stream import SAMPLE_RATE, MicrophoneStream, microphone_count
-from core.wake_word import load_recognizer, result_text, text_has_wake_word
+from core.wake_word import WakeWordEngine
 
 COOLDOWN_SECONDS = 1.5
 
 
 def listen_wav(path: Path) -> int:
-    recognizer = load_recognizer_for_wav(path)
-    detected = False
-    heard: list[str] = []
     with wave.open(str(path), "rb") as wav_file:
+        if wav_file.getnchannels() != 1 or wav_file.getsampwidth() != 2:
+            raise RuntimeError("WAV files must be 16-bit mono.")
+        engine = WakeWordEngine(wav_file.getframerate())
+        detected = False
+        heard: list[str] = []
         while True:
             data = wav_file.readframes(4000)
             if not data:
                 break
-            if recognizer.AcceptWaveform(data):
-                text = result_text(recognizer.Result())
-                if text:
-                    heard.append(text)
-                    if text_has_wake_word(text):
-                        detected = True
-        final_text = result_text(recognizer.FinalResult())
-        if final_text:
-            heard.append(final_text)
-            if text_has_wake_word(final_text):
-                detected = True
+            chunk_detected, chunk_heard = engine.accept(data)
+            heard.extend(chunk_heard)
+            detected = detected or chunk_detected
+        final_detected, final_heard = engine.finish()
+        heard.extend(final_heard)
+        detected = detected or final_detected
 
     print(f"File: {path}")
     print("Heard: " + (" | ".join(heard) if heard else "(silence)"))
@@ -42,13 +39,6 @@ def listen_wav(path: Path) -> int:
         return 0
     print("IGNORED: wake word not found")
     return 1
-
-
-def load_recognizer_for_wav(path: Path):
-    with wave.open(str(path), "rb") as wav_file:
-        if wav_file.getnchannels() != 1 or wav_file.getsampwidth() != 2:
-            raise RuntimeError("WAV files must be 16-bit mono.")
-        return load_recognizer(wav_file.getframerate())
 
 
 def listen_microphone() -> int:
@@ -60,9 +50,10 @@ def listen_microphone() -> int:
         return 1
 
     print("Reaper Step 2: wake-word test")
-    print("Loading the offline Vosk model...")
-    recognizer = load_recognizer(SAMPLE_RATE)
+    print("Loading the offline English and Hindi Vosk models...")
+    engine = WakeWordEngine(SAMPLE_RATE)
     print("Listening. Say “Reaper” to trigger, or talk normally to check that it is ignored.")
+    print("Hindi speech without Reaper should also be ignored.")
     print("Press Ctrl+C to stop.")
     print()
 
@@ -74,26 +65,26 @@ def listen_microphone() -> int:
                 chunk = stream.read()
                 if not chunk:
                     continue
-                if recognizer.AcceptWaveform(chunk):
-                    text = result_text(recognizer.Result())
-                else:
-                    text = result_text(recognizer.PartialResult())
-
-                if not text or text == "[unk]":
+                detected, heard = engine.accept(chunk)
+                if not detected and not heard:
+                    continue
+                useful = [item for item in heard if not item.endswith(": [unk]")]
+                if not detected and not useful:
                     continue
 
                 now = time.time()
-                if text_has_wake_word(text):
+                summary = " | ".join(useful)
+                if detected:
                     if now - last_detect >= COOLDOWN_SECONDS:
                         print("DETECTED: Reaper")
                         last_detect = now
                         last_ignored = ""
-                        recognizer.Reset()
+                        engine.reset()
                     continue
 
-                if text != last_ignored:
-                    print(f"Ignored: {text}")
-                    last_ignored = text
+                if summary != last_ignored:
+                    print(f"Ignored: {summary}")
+                    last_ignored = summary
     except KeyboardInterrupt:
         print()
         print("Stopped. PASS if “Reaper” was detected and normal talk was ignored.")
