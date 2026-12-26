@@ -1,0 +1,609 @@
+[
+  {
+    "text": "Reaper play song Liggi",
+    "intent": "play",
+    "song_query": "liggi"
+  },
+  {
+    "text": "Reaper Liggi gaana chalao",
+    "intent": "play",
+    "song_query": "liggi"
+  },
+  {
+    "text": "Reaper pause the song",
+    "intent": "pause"
+  },
+  {
+    "text": "Reaper gaana roko",
+    "intent": "pause"
+  },
+  {
+    "text": "Reaper resume",
+    "intent": "resume"
+  },
+  {
+    "text": "Reaper gaana wapas chalao",
+    "intent": "resume"
+  },
+  {
+    "text": "Reaper next song",
+    "intent": "next"
+  },
+  {
+    "text": "Reaper agla gaana",
+    "intent": "next"
+  },
+  {
+    "text": "Reaper previous song",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper pichla gaana",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper stop",
+    "intent": "stop"
+  },
+  {
+    "text": "Reaper band ho jao",
+    "intent": "stop"
+  },
+  {
+    "text": "Reaper agla gaana chala do",
+    "intent": "next"
+  },
+  {
+    "text": "Reaper next gaana chala do",
+    "intent": "next"
+  },
+  {
+    "text": "Reaper naya gaana chala do",
+    "intent": "next"
+  },
+  {
+    "text": "Reaper dusra gaana chala do",
+    "intent": "next"
+  },
+  {
+    "text": "Reaper koi aur gaana chala do",
+    "intent": "next"
+  },
+  {
+    "text": "Reaper pichla gaana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper pichhla gaana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper previous gaana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper pehle wala gaana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper purane wala gaana",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper purana wala gaana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "Reaper gaana rok do",
+    "intent": "pause"
+  },
+  {
+    "text": "Reaper gaana wapas chala do",
+    "intent": "resume"
+  },
+  {
+    "text": "Reaper zara gaana chala do",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "Reaper please play",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "Reaper yaar gaana chala do",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "Reaper mera gaana chala do",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "Reaper aisa karo gaana chala do",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "Reaper koi gaana chala do",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "Reaper Liggi gaana chala do na",
+    "intent": "play",
+    "song_query": "liggi"
+  },
+  {
+    "text": "Reaper gaana chala do",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "Reaper play song",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "play song Liggi",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "gaana roko",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "agla gaana chala do",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "repair play song Liggi",
+    "intent": "play",
+    "song_query": "liggi"
+  },
+  {
+    "text": "rip gaana roko",
+    "intent": "pause"
+  },
+  {
+    "text": "ripa agla gaana",
+    "intent": "next"
+  },
+  {
+    "text": "report next song",
+    "intent": "next"
+  },
+  {
+    "text": "repeat pichla gaana",
+    "intent": "previous"
+  },
+  {
+    "text": "kripa Liggi gaana chala do",
+    "intent": "play",
+    "song_query": "liggi"
+  },
+  {
+    "text": "kripya pause the song",
+    "intent": "pause"
+  },
+  {
+    "text": "repair",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "report",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "repeat",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "kripa",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "Reaper awaaz badha do",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "awaaz badha do",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "Reaper play song Agla",
+    "intent": "play",
+    "song_query": "agla"
+  },
+  {
+    "text": "Reaper play song Naya",
+    "intent": "play",
+    "song_query": "naya"
+  },
+  {
+    "text": "Reaper play song Naya Savera",
+    "intent": "play",
+    "song_query": "naya savera"
+  },
+  {
+    "text": "Reaper play song Agla Janam",
+    "intent": "play",
+    "song_query": "agla janam"
+  },
+  {
+    "text": "Reaper play song Do Pal",
+    "intent": "play",
+    "song_query": "do pal"
+  },
+  {
+    "text": "Reaper please play song Hope",
+    "intent": "play",
+    "song_query": "hope"
+  },
+  {
+    "text": "रीपर अगला गाना चला दो",
+    "intent": "next"
+  },
+  {
+    "text": "रीपर गाना चला दो",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "रीपर गाना रोको",
+    "intent": "pause"
+  },
+  {
+    "text": "reaper gana chalao",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "repair gana chalao",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "रीपर गाना चलाओ",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "रिपेयर गाना चलाओ",
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "alternatives": [
+      "reaper gana chalao",
+      "repair gana chalao",
+      "रीपर गाना चलाओ",
+      "रिपेयर गाना चलाओ"
+    ],
+    "intent": "play",
+    "song_query": "",
+    "reply": "Kaunsa gaana, sir?"
+  },
+  {
+    "text": "reaper gana chalao NCR",
+    "intent": "play",
+    "song_query": "ncr"
+  },
+  {
+    "text": "रीपर गाना चलाओ एनसीआर",
+    "intent": "play",
+    "song_query": "एनसीआर"
+  },
+  {
+    "alternatives": [
+      "reaper gana chalao NCR",
+      "रीपर गाना चलाओ एनसीआर"
+    ],
+    "intent": "play",
+    "song_query": "ncr"
+  },
+  {
+    "text": "reaper pause the song",
+    "intent": "pause"
+  },
+  {
+    "text": "rip pause the song",
+    "intent": "pause"
+  },
+  {
+    "text": "रीपर पॉज द सॉन्ग",
+    "intent": "pause"
+  },
+  {
+    "text": "रिप पॉज द सॉन्ग",
+    "intent": "pause"
+  },
+  {
+    "alternatives": [
+      "reaper pause the song",
+      "rip pause the song",
+      "रीपर पॉज द सॉन्ग",
+      "रिप पॉज द सॉन्ग"
+    ],
+    "intent": "pause"
+  },
+  {
+    "text": "reaper Awaaz Badha do",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "Kripa Awaaz Badha do",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "ripa Awaaz Badha do",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "repair Awaaz Badha do",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "kripya Awaaz Badha do",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "रीपर आवाज बढ़ा दो",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "कृपा आवाज बढ़ा दो",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "रिप आवाज बढ़ा दो",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "रिपेयर आवाज बढ़ा दो",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "कृपया आवाज बढ़ा दो",
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "alternatives": [
+      "reaper Awaaz Badha do",
+      "Kripa Awaaz Badha do",
+      "ripa Awaaz Badha do",
+      "repair Awaaz Badha do",
+      "kripya Awaaz Badha do",
+      "रीपर आवाज बढ़ा दो",
+      "कृपा आवाज बढ़ा दो",
+      "रिप आवाज बढ़ा दो",
+      "रिपेयर आवाज बढ़ा दो",
+      "कृपया आवाज बढ़ा दो"
+    ],
+    "intent": "unsupported",
+    "reply": "Sorry sir, yeh abhi nahi aata"
+  },
+  {
+    "text": "reaper band ho jao",
+    "intent": "stop"
+  },
+  {
+    "text": "repair band ho jao",
+    "intent": "stop"
+  },
+  {
+    "text": "रीपर बंद हो जाओ",
+    "intent": "stop"
+  },
+  {
+    "text": "रिपेयर बंद हो जाओ",
+    "intent": "stop"
+  },
+  {
+    "alternatives": [
+      "reaper band ho jao",
+      "repair band ho jao",
+      "रीपर बंद हो जाओ",
+      "रिपेयर बंद हो जाओ"
+    ],
+    "intent": "stop"
+  },
+  {
+    "text": "aisa karo reaper purane wala gana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "aisa karo report purane wala gana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "aisa karo report purana wala gana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "aisa karo reaper purana wala gana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "aisa karo report purane wale gana chala do",
+    "intent": "previous"
+  },
+  {
+    "text": "ऐसा करो रीपर पुराने वाला गाना चला दो",
+    "intent": "previous"
+  },
+  {
+    "text": "ऐसा करो रिपोर्ट पुराने वाला गाना चला दो",
+    "intent": "previous"
+  },
+  {
+    "text": "ऐसा करो रिपोर्ट पुराना वाला गाना चला दो",
+    "intent": "previous"
+  },
+  {
+    "text": "ऐसा करो रीपर पुराना वाला गाना चला दो",
+    "intent": "previous"
+  },
+  {
+    "text": "ऐसा करो रिपोर्ट पुराने वाले गाना चला दो",
+    "intent": "previous"
+  },
+  {
+    "alternatives": [
+      "aisa karo reaper purane wala gana chala do",
+      "aisa karo report purane wala gana chala do",
+      "aisa karo report purana wala gana chala do",
+      "aisa karo reaper purana wala gana chala do",
+      "aisa karo report purane wale gana chala do",
+      "ऐसा करो रीपर पुराने वाला गाना चला दो",
+      "ऐसा करो रिपोर्ट पुराने वाला गाना चला दो",
+      "ऐसा करो रिपोर्ट पुराना वाला गाना चला दो",
+      "ऐसा करो रीपर पुराना वाला गाना चला दो",
+      "ऐसा करो रिपोर्ट पुराने वाले गाना चला दो"
+    ],
+    "intent": "previous"
+  },
+  {
+    "text": "purane wala gana chala do pichhla",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "पुराने वाला गाना चला दो पिछला",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "alternatives": [
+      "purane wala gana chala do pichhla",
+      "पुराने वाला गाना चला दो पिछला"
+    ],
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "naya gana chala do",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "नया गाना चला दो",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "alternatives": [
+      "naya gana chala do",
+      "नया गाना चला दो"
+    ],
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "reaper Agla gana chala do",
+    "intent": "next"
+  },
+  {
+    "alternatives": [
+      "reaper Agla gana chala do",
+      "रीपर अगला गाना चला दो"
+    ],
+    "intent": "next"
+  },
+  {
+    "text": "play next song",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "reaper play next song",
+    "intent": "next"
+  },
+  {
+    "text": "प्ले नेक्स्ट सॉन्ग",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "रीपर प्ले नेक्स्ट सॉन्ग",
+    "intent": "next"
+  },
+  {
+    "alternatives": [
+      "play next song",
+      "reaper play next song",
+      "प्ले नेक्स्ट सॉन्ग",
+      "रीपर प्ले नेक्स्ट सॉन्ग"
+    ],
+    "intent": "next"
+  },
+  {
+    "text": "repair Agla gana chala do",
+    "intent": "next"
+  },
+  {
+    "text": "रिपेयर अगला गाना चला दो",
+    "intent": "next"
+  },
+  {
+    "alternatives": [
+      "reaper Agla gana chala do",
+      "repair Agla gana chala do",
+      "रीपर अगला गाना चला दो",
+      "रिपेयर अगला गाना चला दो"
+    ],
+    "intent": "next"
+  },
+  {
+    "text": "Agla gana chala do",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "text": "अगला गाना चला दो",
+    "intent": null,
+    "ignored": true
+  },
+  {
+    "alternatives": [
+      "Agla gana chala do",
+      "अगला गाना चला दो"
+    ],
+    "intent": null,
+    "ignored": true
+  }
+]

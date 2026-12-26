@@ -1,5 +1,6 @@
 {
   "wake_word": "reaper",
+  "commands_file": "commands.json",
   "stt_language_primary": "en-IN",
   "stt_language_secondary": "hi-IN",
   "gemini_api_key": "",

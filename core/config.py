@@ -94,5 +94,5 @@ def ensure_local_config() -> dict[str, Any]:
                 changed = True
     if changed:
         save_config(current)
-        print(f"Updated {CONFIG_PATH} with the current Step 4 voice settings.")
+        print(f"Updated {CONFIG_PATH} with the current Reaper settings.")
     return current
