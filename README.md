@@ -38,4 +38,17 @@ This step needs internet. Press Enter, then say one English or Hinglish command,
 
 A pass is English and Hinglish commands, with song names, coming out usably. Check whether a misheard song name still appears in one of the alternatives.
 
+## Step 4: voice replies
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python tts_test.py
+```
+
+Stay quiet and do not say Reaper. Reaper should speak “Ok sir” out loud. The test keeps listening during and after the reply.
+
+A pass is hearing “Ok sir” clearly, while Reaper is not detected from its own voice.
+
+
 
