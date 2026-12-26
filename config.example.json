@@ -4,8 +4,8 @@
   "stt_language_secondary": "hi-IN",
   "gemini_api_key": "",
   "tts_model": "gemini-3.8-flash-tts",
-  "tts_voice": "Puck",
-  "tts_style": "cheerful and energetic",
+  "tts_voice": "Laomedeia",
+  "tts_style": "cheerful, energetic and natural, speaking Hinglish",
   "tts_script": "roman",
   "tts_variations": 4,
   "tts_live_timeout_seconds": 2,
@@ -16,11 +16,11 @@
   "tts_cache_dir": "cache/tts",
   "replies": {
     "ok": {
-      "roman": "Ji sir, abhi chalati hoon",
+      "roman": "Ji sir, abhi chalati hoon!",
       "devanagari": "जी सर, अभी चलाती हूँ"
     },
     "done": {
-      "roman": "Ho gaya sir",
+      "roman": "Ho gaya sir!",
       "devanagari": "हो गया सर"
     },
     "song_not_found": {

@@ -33,6 +33,21 @@ def save_config(data: dict[str, Any]) -> None:
     CONFIG_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+OLD_MAIN_VOICES = {
+    "Puck",
+    "Fenrir",
+    "Aoede",
+    "en-IN-NeerjaExpressiveNeural",
+    "en-IN-PrabhatNeural",
+    "hi-IN-SwaraNeural",
+    "hi-IN-MadhurNeural",
+}
+OLD_STYLES = {
+    "cheerful and energetic",
+    "calm and confident",
+}
+
+
 def ensure_local_config() -> dict[str, Any]:
     """Create or update config.json so required keys such as gemini_api_key exist."""
     example = load_example()
@@ -50,7 +65,34 @@ def ensure_local_config() -> dict[str, Any]:
     if "gemini_api_key" not in current:
         current["gemini_api_key"] = ""
         changed = True
+    if str(current.get("tts_voice") or "") in OLD_MAIN_VOICES:
+        current["tts_voice"] = example["tts_voice"]
+        changed = True
+    if str(current.get("tts_style") or "") in OLD_STYLES:
+        current["tts_style"] = example["tts_style"]
+        changed = True
+    replies = current.get("replies")
+    example_replies = example.get("replies")
+    if isinstance(replies, dict) and isinstance(example_replies, dict):
+        for key, phrases in example_replies.items():
+            if key not in replies:
+                replies[key] = phrases
+                changed = True
+                continue
+            current_phrases = replies.get(key)
+            if (
+                isinstance(current_phrases, dict)
+                and isinstance(phrases, dict)
+                and current_phrases.get("roman")
+                in {
+                    "Ji sir, abhi chalati hoon",
+                    "Ho gaya sir",
+                    "Sorry sir, yeh gaana nahi mila",
+                }
+            ):
+                current_phrases["roman"] = phrases.get("roman", current_phrases.get("roman"))
+                changed = True
     if changed:
         save_config(current)
-        print(f"Updated {CONFIG_PATH} with missing settings, including gemini_api_key.")
+        print(f"Updated {CONFIG_PATH} with the current Step 4 voice settings.")
     return current

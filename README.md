@@ -50,9 +50,10 @@ python tts_test.py
 Paste your Gemini API key into `config.json` on the `"gemini_api_key": ""` line, between the quotes. If that line is missing, run `python tts_test.py` once and it will add the line. You can also paste the key when the test asks for it. `config.json` is gitignored. Get a key from https://aistudio.google.com/apikey.
 
 
-The test plays the same short Hinglish replies in 3 Gemini voices and 2 styles. Press Enter before each pair. Common replies are cached as several audio variations. New text such as a song name is generated live, and falls back to edge-tts if Gemini is slow, fails, or hits quota.
+The test uses the Gemini voice in `config.json`. The default is `Laomedeia`. It speaks `Ji sir, abhi chalati hoon!`, `Ho gaya sir!`, and one live line with a song name. edge-tts and pyttsx3 are fallbacks only. To change the voice later, edit `tts_voice` in `config.json`.
 
-A pass is an energetic, expressive reply, while Reaper is not detected from its own voice. After you choose, set `tts_voice` and `tts_style` in `config.json`.
+A pass is a cheerful, natural Hinglish reply, while Reaper is not detected from its own voice.
+
 
 
 

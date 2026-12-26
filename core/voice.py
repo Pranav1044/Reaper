@@ -20,10 +20,8 @@ from just_playback import Playback
 from core.config import CONFIG_PATH, PROJECT_ROOT, load_config
 
 GEMINI_MODEL = "gemini-3.8-flash-tts"
-COMPARE_VOICES = ("Puck", "Fenrir", "Aoede")
-COMPARE_STYLES = ("cheerful and energetic", "calm and confident")
-DEFAULT_VOICE = "Puck"
-DEFAULT_STYLE = "cheerful and energetic"
+DEFAULT_VOICE = "Laomedeia"
+DEFAULT_STYLE = "cheerful, energetic and natural, speaking Hinglish"
 DEFAULT_SCRIPT = "roman"
 DEFAULT_CACHE_DIR = "cache/tts"
 DEFAULT_VARIATIONS = 4
@@ -57,6 +55,7 @@ class VoiceReply:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._client: genai.Client | None = None
         self._fallback: pyttsx3.Engine | None = None
+        self.clear_other_voice_cache()
 
     def has_api_key(self) -> bool:
         return bool(self.api_key)
@@ -92,11 +91,10 @@ class VoiceReply:
         """Speak text. Common replies play from cache. New text is generated live."""
         chosen_voice = voice or self.voice
         chosen_style = style or self.style
-        if self.is_common_reply(text):
-            cached = self.cached_variations(text, chosen_voice, chosen_style)
-            if cached:
-                self.play_file(random.choice(cached))
-                return "gemini-cache"
+        cached = self.cached_variations(text, chosen_voice, chosen_style)
+        if cached:
+            self.play_file(random.choice(cached))
+            return "gemini-cache"
 
         try:
             path = self.generate_live(text, chosen_voice, chosen_style)
@@ -106,14 +104,37 @@ class VoiceReply:
             print(f"Gemini TTS unavailable ({error}). Using edge-tts.")
             return self._speak_edge_or_offline(text)
 
-    def prepare_comparison_clip(
-        self, text: str, voice: str, style: str
-    ) -> tuple[Path, bool]:
-        existing = self.cached_variations(text, voice, style)
-        if existing:
-            return existing[0], True
-        path = self._gemini_audio(text, voice, style, variation=1)
-        return path, False
+    def clear_other_voice_cache(self) -> None:
+        gemini_root = self.cache_dir / "gemini"
+        if not gemini_root.exists():
+            return
+        keep_voice = slug(self.voice)
+        keep_style = slug(self.style)
+        for voice_dir in gemini_root.iterdir():
+            if not voice_dir.is_dir():
+                continue
+            if voice_dir.name != keep_voice:
+                self._delete_tree(voice_dir)
+                continue
+            for style_dir in voice_dir.iterdir():
+                if style_dir.is_dir() and style_dir.name != keep_style:
+                    self._delete_tree(style_dir)
+
+    def _delete_tree(self, path: Path) -> None:
+        for child in path.rglob("*"):
+            if child.is_file():
+                child.unlink(missing_ok=True)
+        for child in sorted(path.rglob("*"), reverse=True):
+            if child.is_dir():
+                child.rmdir()
+        if path.exists():
+            path.rmdir()
+
+    def pregenerate_line(self, text: str) -> list[Path]:
+        saved: list[Path] = []
+        for variation in range(1, self.variations + 1):
+            saved.append(self._gemini_audio(text, self.voice, self.style, variation))
+        return saved
 
     def pregenerate_common_replies(
         self, voice: str | None = None, style: str | None = None
