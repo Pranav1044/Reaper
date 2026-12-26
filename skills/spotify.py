@@ -1,82 +1,128 @@
-"""Playback skill: YouTube by default, Spotify Web API only when config turns it on."""
+"""Playback skill: YouTube Music by default, Spotify only when music_service says so."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from core.config import load_config
+from core.intent import load_commands
 from core.media_keys import send_action
-from core.song_match import Track
-from skills.youtube import YouTubeError, play_query as play_youtube
+from core.song_match import SongDecision, Track, choose_song
+from skills.ytmusic import YouTubeMusicClient, YouTubeMusicError
 
-SpotifyError = YouTubeError
+SpotifyError = YouTubeMusicError
+
+
+def music_service(config: dict[str, Any] | None = None) -> str:
+    settings = config or load_config()
+    value = str(settings.get("music_service") or "ytmusic").strip().lower()
+    if value in {"spotify"}:
+        return "spotify"
+    return "ytmusic"
 
 
 def use_web_api(config: dict[str, Any] | None = None) -> bool:
-    settings = config or load_config()
-    value = settings.get("spotify_use_web_api", False)
-    if isinstance(value, str):
-        return value.strip().lower() in {"1", "true", "yes", "on"}
-    return bool(value)
+    return music_service(config) == "spotify"
 
 
 class SpotifyClient:
     def __init__(self, config: dict[str, Any] | None = None) -> None:
         self.config = config or load_config()
+        self.service = music_service(self.config)
         self.api = None
-        if use_web_api(self.config):
+        self.ytmusic = None
+        if self.service == "spotify":
             from skills.spotify_api import SpotifyApiClient
 
             self.api = SpotifyApiClient(self.config)
+        else:
+            self.ytmusic = YouTubeMusicClient()
 
     def connect(self) -> None:
         if self.api is not None:
             self.api.connect()
 
     def search_tracks(self, query: str) -> list[Track]:
-        if self.api is None:
-            raise SpotifyError("Spotify Web API search is off.")
-        return self.api.search_tracks(query)
+        return self._source().search_tracks(query)
 
     def liked_track_ids(self) -> set[str]:
-        if self.api is None:
-            return set()
-        return self.api.liked_track_ids()
+        return set()
 
     def recent_track_ids(self) -> set[str]:
-        if self.api is None:
-            return set()
-        return self.api.recent_track_ids()
+        return set()
 
-    def play_query(self, query: str, open_browser: bool = True) -> dict[str, Any]:
+    def _source(self):
         if self.api is not None:
-            tracks = self.api.search_tracks(query)
-            if not tracks:
-                return {
-                    "query": query,
-                    "confirmed": False,
-                    "title": "",
-                    "reply": "Sorry sir, yeh gaana nahi mila",
-                }
-            how = self.api.play_track(tracks[0])
-            title = self.api.currently_playing_name()
+            return self.api
+        if self.ytmusic is None:
+            raise SpotifyError("YouTube Music is not ready.")
+        return self.ytmusic
+
+    def choose(self, queries: list[str]) -> SongDecision:
+        return choose_song(queries, self, load_commands())
+
+    def play_query(
+        self,
+        query: str,
+        open_browser: bool = True,
+        queries: list[str] | None = None,
+    ) -> dict[str, Any]:
+        search_queries = [item for item in (queries or [query]) if str(item).strip()]
+        if not search_queries and query.strip():
+            search_queries = [query]
+        decision = self.choose(search_queries)
+        if decision.action != "play" or decision.track is None:
             return {
                 "query": query,
+                "action": decision.action,
+                "confirmed": False,
+                "opened": False,
+                "title": decision.track.name if decision.track is not None else "",
+                "artist": decision.track.artist_label if decision.track is not None else "",
+                "url": "",
+                "reply": decision.reply,
+                "reason": decision.reason,
+            }
+        return self.play_track(decision.track, open_browser=open_browser, query=query)
+
+    def play_track(
+        self,
+        track: Track,
+        open_browser: bool = True,
+        query: str = "",
+    ) -> dict[str, Any]:
+        if self.api is not None:
+            how = self.api.play_track(track)
+            title = self.api.currently_playing_name()
+            return {
+                "query": query or track.name,
+                "action": "play",
                 "how": how,
-                "title": title,
+                "title": title or track.name,
+                "artist": track.artist_label,
+                "url": track.uri,
                 "confirmed": bool(title),
+                "opened": False,
                 "reply": "" if title else "Sorry sir, yeh gaana nahi mila",
             }
-        result = play_youtube(query, open_browser=open_browser)
-        result["confirmed"] = True
-        result["how"] = "youtube"
-        return result
-
-    def play_track(self, track: Track) -> dict[str, Any]:
-        query = track.name
-        if track.artists:
-            query = f"{track.name} by {track.artist_label}"
-        return self.play_query(query)
+        if self.ytmusic is None:
+            raise SpotifyError("YouTube Music is not ready.")
+        confirmed = self.ytmusic.confirm_track(track)
+        if open_browser:
+            self.ytmusic.open_track(track)
+        return {
+            "query": query or track.name,
+            "action": "play",
+            "how": "ytmusic",
+            "video_id": track.id,
+            "title": confirmed["title"] or track.name,
+            "artist": track.artist_label,
+            "channel": confirmed["artist"],
+            "url": track.uri,
+            "confirmed": True,
+            "opened": open_browser,
+            "reply": "",
+        }
 
     def currently_playing_name(self) -> str:
         if self.api is not None:

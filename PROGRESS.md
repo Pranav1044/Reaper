@@ -13,11 +13,11 @@ Do not put API keys, Spotify secrets, or other credentials in this file.
 | 3 | Speech to text | Passed |
 | 4 | Voice replies | Passed |
 | 5 | Intent routing | Passed |
-| 6 | Song play | In progress, YouTube watch URL |
+| 6 | Song play | In progress, YouTube Music watch URL |
 | 7 | Playback controls | In progress, media keys only |
 | 8 | Silent auto-start | Not started |
 
-Current step: **6 in progress**. Play song opens a matching YouTube watch URL in the default browser. Spotify UI automation is stopped. The Web API stays off until Premium. Wait for Pranav to confirm the YouTube play test before treating Step 6 as passed.
+Current step: **6 in progress**. Play song opens a matching YouTube Music watch URL in the default browser. `music_service` is `ytmusic`. Spotify stays off until Pranav asks to switch. Wait for Pranav to confirm the YouTube Music play test before treating Step 6 as passed.
 
 Repository: https://github.com/Pranav1044/Reaper
 
@@ -102,9 +102,9 @@ python spotify_test.py --check
 python spotify_test.py
 ```
 
-`--check` runs the automated matching and YouTube scoring cases. It does not need Spotify keys, a Spotify login, or a Google login. `python spotify_test.py --experiment` finds a YouTube video for the same 5 songs and opens each watch URL in the default browser. The test prints the chosen title, channel, and URL. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper.
+`--check` runs the automated matching cases, including `Kaunsa gaana, sir?` and ask-if-unsure. It does not need Spotify keys, a Spotify login, or a Google login. `python spotify_test.py --experiment` finds a YouTube Music song for the same 5 songs and opens each `music.youtube.com/watch` URL in the default browser. The test prints the chosen song, artist, and URL. `python spotify_test.py --controls` opens one song and sends pause, resume, next, and previous. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper.
 
-Pass: the requested song opens on YouTube in the default browser, on the matching watch URL.
+Pass: the requested song opens on YouTube Music in the default browser, on the matching watch URL. Pause, resume, next, and previous work with that playback.
 
 ## Known problems
 
@@ -115,6 +115,7 @@ Pass: the requested song opens on YouTube in the default browser, on the matchin
 - Spotify Premium is still an open question. The Web API play plan needs Premium.
 - On 26 Dec 2026 the 5-song Spotify desktop experiment played **0/5**. It resumed the previous song instead of the search result.
 - YouTube autoplay in the default browser depends on that browser's autoplay setting. The test opens the watch URL.
+- On 26 Dec 2026 this Cloud Agent VM could choose YouTube Music songs, but Edge opened Google's unusual-traffic check instead of the watch page. Playback and media keys could not be confirmed on that VM. The laptop test still needs to confirm play and the media keys.
 
 ## Decisions
 
@@ -178,21 +179,25 @@ Pass: the requested song opens on YouTube in the default browser, on the matchin
 
 ### Step 6
 
-- Pranav does not have Spotify Premium, so the Web API is off for now.
-- The Web API client stays in `skills/spotify_api.py`. Turn it on later with `"spotify_use_web_api": true` in `config.json`.
-- Spotify UI automation is stopped. Play song no longer opens Spotify search or clicks the desktop app.
-- Play song finds the best matching YouTube video for the song and artist, then opens `https://www.youtube.com/watch?v=...` in the default browser. No new library was added. Search uses YouTube's public web search, and the watch URL is confirmed with YouTube oEmbed.
+- Pranav does not have Spotify Premium, so play uses YouTube Music for now.
+- `config.json` has `"music_service": "ytmusic"`. Later, `"music_service": "spotify"` is the only switch needed to use Spotify. Do not switch until Pranav asks.
+- The Spotify Web API client stays in `skills/spotify_api.py`. The desktop UI automation module stays in `skills/spotify_desktop.py`. Both stay unused while `music_service` is `ytmusic`.
+- Play song finds the matching YouTube Music song and opens `https://music.youtube.com/watch?v=...` in the default browser. No new library was added. Search uses YouTube Music's public web search, and the watch URL is confirmed with YouTube oEmbed.
+- Reaper does not block or skip ads.
+- If play has no song name, the reply is `Kaunsa gaana, sir?`.
+- If the match is unsure, Reaper asks which song or did you mean. Liked songs are unused for now.
 - Pause, resume, next, and previous use Windows media keys.
 - Reaper never asks for or stores a Spotify or Google password.
-- Remove `Reaper` and the command words, then use the song query from the speech alternatives. The longest play query is used for YouTube search.
+- Remove `Reaper` and the command words, then use the song query from the speech alternatives.
 - A song request may name the artist.
 - Automated matching cases live in `spotify_cases.json`.
-- The 26 Dec 2026 YouTube experiment chose **5/5** videos and opened them in Edge:
-  - Tum Hi Ho by Arijit Singh: `Aashiqui 2: Tum Hi Ho 8K Full Song | Aditya Roy Kapur | Shraddha Kapoor | Arijit Singh | Mithoon` (T-Series) `https://www.youtube.com/watch?v=81qmmlsIE3k`
-  - Kesariya by Arijit Singh: `Kesariya - Brahmāstra | Ranbir Kapoor, Alia Bhatt | Pritam | Arijit Singh | Amitabh Bhattacharya| 4K` (Sony Music India) `https://www.youtube.com/watch?v=BddP6PYo2gs`
-  - Blinding Lights by The Weeknd: `The Weeknd - Blinding Lights (Official Video)` (TheWeekndVEVO) `https://www.youtube.com/watch?v=4NRXx6U8ABQ`
-  - Shape of You by Ed Sheeran: `Ed Sheeran - Shape of You (Official Music Video)` (Ed Sheeran) `https://www.youtube.com/watch?v=JGwWNGJdvx8`
-  - Believer by Imagine Dragons: `Imagine Dragons - Believer (Official Music Video)` (ImagineDragonsVEVO) `https://www.youtube.com/watch?v=7wtfhZwyrcc`
+- The 26 Dec 2026 YouTube Music experiment chose **5/5** songs:
+  - Tum Hi Ho by Arijit Singh: `Tum Hi Ho` (Arijit Singh) `https://music.youtube.com/watch?v=fsiPzT50ZiM`
+  - Kesariya by Arijit Singh: `Kesariya (From "Brahmastra")` (Arijit Singh) `https://music.youtube.com/watch?v=NJAv_7lHUIU`
+  - Blinding Lights by The Weeknd: `Blinding Lights` (The Weeknd) `https://music.youtube.com/watch?v=J7p4bzqLvCw`
+  - Shape of You by Ed Sheeran: `Shape of You` (Ed Sheeran) `https://music.youtube.com/watch?v=xTvyyoF_LZY`
+  - Believer by Imagine Dragons: `Believer` (Imagine Dragons) `https://music.youtube.com/watch?v=Kx7B-XvmFtE`
+- On that same VM, Edge opened the watch URLs and Google showed an unusual-traffic check, so the songs did not start and the media key test could not confirm pause, resume, next, or previous.
 
 ### Future ideas
 

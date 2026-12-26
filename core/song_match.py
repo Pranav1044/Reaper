@@ -16,6 +16,23 @@ GOOD_SCORE = 0.70
 ASK_SCORE = 0.55
 CLEAR_GAP = 0.08
 CHOICES_PATH = PROJECT_ROOT / "cache" / "song_choices.json"
+VERSION_WORDS = (
+    "remix",
+    "mix",
+    "live",
+    "cover",
+    "karaoke",
+    "instrumental",
+    "acoustic",
+    "slowed",
+    "reverb",
+    "nightcore",
+    "sped up",
+    "speed up",
+    "unplugged",
+    "lofi",
+    "lo-fi",
+)
 
 
 @dataclass
@@ -122,6 +139,16 @@ def best_name_score(heard: str, candidate: str) -> float:
     return max((similarity(heard, variant) for variant in name_variants(candidate)), default=0.0)
 
 
+def version_penalty(guess: SongGuess, track: Track) -> float:
+    heard = f" {normalize(guess.song)} {normalize(guess.artist)} {normalize(guess.query)} "
+    title = f" {normalize(track.name)} "
+    for word in VERSION_WORDS:
+        needle = f" {normalize(word)} "
+        if needle in title and needle not in heard:
+            return 0.22
+    return 0.0
+
+
 def score_track(guess: SongGuess, track: Track) -> ScoredTrack:
     song_score = best_name_score(guess.song, track.name)
     if guess.artist:
@@ -137,6 +164,7 @@ def score_track(guess: SongGuess, track: Track) -> ScoredTrack:
         score = song_score
         combined = f"{track.name} {track.artist_label}"
         score = max(score, similarity(guess.song, combined) * 0.96)
+    score = max(0.0, score - version_penalty(guess, track))
     return ScoredTrack(
         track=track,
         score=score,
@@ -241,7 +269,20 @@ def decide_from_ranked(
     good = [item for item in songs if item.score >= GOOD_SCORE]
     if len(good) >= 2:
         first, second = good[0], good[1]
-        if first.score >= STRONG_SCORE and (first.score - second.score) >= CLEAR_GAP:
+        named_artist = normalize(first.guess.artist)
+        exact_artist = (
+            first.song_score >= 0.99
+            and first.artist_score >= 0.95
+            and (first.artist_score - second.artist_score) >= 0.1
+        )
+        solo_artist = bool(named_artist) and (
+            first.song_score >= 0.99
+            and normalize(first.track.artist_label) == named_artist
+            and normalize(second.track.artist_label) != named_artist
+        )
+        if first.score >= STRONG_SCORE and (
+            (first.score - second.score) >= CLEAR_GAP or exact_artist or solo_artist
+        ):
             return SongDecision(
                 action="play",
                 track=first.track,

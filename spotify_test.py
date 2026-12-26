@@ -1,20 +1,22 @@
-"""Step 6 play test: YouTube by default, Spotify Web API only if config turns it on."""
+"""Step 6 play test: YouTube Music by default, Spotify only if music_service says so."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 from core.config import ensure_local_config
 from core.intent import load_commands, log_route, play_song_queries, route_alternatives, route_text
+from core.media_session import current_session, session_label
 from core.song_match import Track, choose_song
-from core.speech_to_text import LANGUAGES, transcribe_wav
+from core.speech_to_text import transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
-from skills.spotify import SpotifyClient, SpotifyError, use_web_api
-from skills.youtube import YouTubeError, YouTubeVideo, choose_video, score_video
+from skills.spotify import SpotifyClient, SpotifyError, music_service
+from skills.ytmusic import YouTubeMusicError
 
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "spotify_test.wav"
 CASES_PATH = Path(__file__).resolve().parent / "spotify_cases.json"
@@ -31,6 +33,7 @@ TEST_PHRASES = (
     "Reaper Liggi gaana chalao",
     "Reaper play song Hope",
     "Reaper Tum Hi Ho by Arijit Singh gaana chalao",
+    "Reaper gaana chalao",
 )
 
 
@@ -96,11 +99,14 @@ def speak_or_print(text: str) -> None:
         print(f"Voice reply skipped ({error}).")
 
 
-def print_video(song: str, artist: str, result: dict[str, Any]) -> None:
+def print_choice(song: str, artist: str, result: dict[str, Any]) -> None:
     label = song if not artist else f"{song} by {artist}"
     print(f"Song: {label}")
-    print(f"Chosen video: {result.get('title')}")
-    print(f"Channel: {result.get('channel')}")
+    print(f"Action: {result.get('action')}")
+    if result.get("reply"):
+        print(f"Reply: {result.get('reply')}")
+    print(f"Chosen song: {result.get('title')}")
+    print(f"Artist: {result.get('artist')}")
     print(f"Watch URL: {result.get('url')}")
 
 
@@ -109,28 +115,46 @@ def run_checks() -> int:
     data = load_case_file()
     tracks = catalog_tracks(data)
     failed = 0
+    settings = ensure_local_config()
+
+    print("Checking music_service stays on YouTube Music...")
+    if music_service(settings) != "ytmusic":
+        failed += 1
+        print(f"  FAIL: music_service is {music_service(settings)!r}")
+    else:
+        print("  PASS: music_service is ytmusic")
 
     print("Checking Step 5 routing still extracts play queries...")
     english = route_text("Reaper play song Liggi", commands)
     hinglish = route_text("Reaper Liggi gaana chalao", commands)
+    missing = route_text("Reaper gaana chalao", commands)
     if english.song_query != "liggi" or hinglish.song_query != "liggi":
         failed += 1
         print(f"  FAIL: play queries were {english.song_query!r} and {hinglish.song_query!r}")
     else:
         print("  PASS: English and Hinglish play commands both ask for liggi")
+    if not missing.needs_song or missing.reply != "Kaunsa gaana, sir?":
+        failed += 1
+        print(f"  FAIL: empty play reply was {missing.reply!r}")
+    else:
+        print("  PASS: play with no song asks Kaunsa gaana, sir?")
 
     print("Checking song matching cases...")
     for case in data.get("cases") or []:
         source = CatalogSpotify(
             tracks,
-            liked=list(case.get("liked") or []),
-            recent=list(case.get("recent") or []),
+            liked=[],
+            recent=[],
         )
+        saved = {str(key): str(value) for key, value in (case.get("saved") or {}).items()}
+        if case.get("liked"):
+            print(f"  SKIP: {case.get('name')} (liked songs are off for now)")
+            continue
         decision = choose_song(
             [str(item) for item in case.get("queries") or []],
             source,
             commands,
-            saved_choices={str(key): str(value) for key, value in (case.get("saved") or {}).items()},
+            saved_choices=saved,
         )
         problems: list[str] = []
         if decision.action != case.get("action"):
@@ -146,17 +170,6 @@ def run_checks() -> int:
             for problem in problems:
                 print(f"    {problem}")
 
-    print("Checking YouTube video scoring...")
-    official = YouTubeVideo("aaa", "Tum Hi Ho | Arijit Singh | Official Video", "T-Series")
-    lyrics = YouTubeVideo("bbb", "Tum Hi Ho Lyrics | Arijit Singh", "Lyrics World")
-    official.score = score_video(official, "tum hi ho", "arijit singh", 1)
-    lyrics.score = score_video(lyrics, "tum hi ho", "arijit singh", 0)
-    if official.score > lyrics.score:
-        print("  PASS: official song video ranks above a lyrics video")
-    else:
-        failed += 1
-        print(f"  FAIL: official {official.score:.2f} <= lyrics {lyrics.score:.2f}")
-
     if failed:
         print(f"FAIL: {failed} check(s) failed.")
         return 1
@@ -167,32 +180,40 @@ def run_checks() -> int:
 def connect_client() -> SpotifyClient:
     settings = ensure_local_config()
     client = SpotifyClient(settings)
-    if use_web_api(settings):
-        print("Spotify Web API is on in config.json.")
+    service = music_service(settings)
+    if service == "spotify":
+        print("music_service is spotify. Spotify stays unused until you ask to switch.")
         client.connect()
     else:
-        print("Spotify Web API is off. Play opens a YouTube watch URL in the default browser.")
+        print("music_service is ytmusic. Play opens a YouTube Music watch URL in the default browser.")
         print("No Spotify or Google password is requested or stored.")
+        print("Ads are left as YouTube Music shows them.")
     return client
 
 
-def play_song(client: SpotifyClient, query: str, open_browser: bool) -> int:
-    print(f"Play query: {query}")
+def play_song(client: SpotifyClient, query: str, open_browser: bool, queries: list[str] | None = None) -> int:
+    print(f"Play query: {query or '(none)'}")
+    if not (query or queries):
+        speak_or_print("Kaunsa gaana, sir?")
+        return 0
     try:
-        result = client.play_query(query, open_browser=open_browser)
-    except (SpotifyError, YouTubeError) as error:
+        result = client.play_query(query, open_browser=open_browser, queries=queries)
+    except (SpotifyError, YouTubeMusicError) as error:
         speak_or_print("Sorry sir, yeh gaana nahi mila")
         print(f"FAIL: {error}")
         return 1
-    print_video(query, "", result)
+    print_choice(query, "", result)
+    if result.get("action") != "play":
+        speak_or_print(str(result.get("reply") or "Kaunsa gaana, sir?"))
+        return 0
     if result.get("opened"):
-        print("Opened the watch URL in the default browser.")
+        print("Opened the YouTube Music watch URL in the default browser.")
     return 0
 
 
 def run_experiment(open_browser: bool) -> int:
     client = connect_client()
-    print("Step 6 experiment: choose a YouTube video for the same 5 songs.")
+    print("Step 6 experiment: choose a YouTube Music song for the same 5 songs.")
     chosen = 0
     rows: list[tuple[str, str, dict[str, Any] | None, str]] = []
     for index, (song, artist) in enumerate(EXPERIMENT_SONGS, start=1):
@@ -201,26 +222,109 @@ def run_experiment(open_browser: bool) -> int:
         print(f"{index}/5 {query}")
         try:
             result = client.play_query(query, open_browser=open_browser)
-        except (SpotifyError, YouTubeError) as error:
+        except (SpotifyError, YouTubeMusicError) as error:
             print(f"  FAIL: {error}")
             rows.append((song, artist, None, str(error)))
             continue
-        print_video(song, artist, result)
-        chosen += 1
-        rows.append((song, artist, result, ""))
+        print_choice(song, artist, result)
+        if result.get("action") == "play" and result.get("url"):
+            chosen += 1
+            rows.append((song, artist, result, ""))
+        else:
+            rows.append((song, artist, result, str(result.get("reply") or result.get("action"))))
 
     print()
     print("Experiment results:")
     for song, artist, result, error in rows:
-        if result is None:
+        if result is None or result.get("action") != "play":
             print(f"  NONE: {song} by {artist} | {error}")
             continue
         print(f"  CHOSEN: {song} by {artist}")
-        print(f"    video: {result.get('title')}")
-        print(f"    channel: {result.get('channel')}")
+        print(f"    song: {result.get('title')}")
+        print(f"    artist: {result.get('artist')}")
         print(f"    url: {result.get('url')}")
-    print(f"Videos chosen: {chosen}/5")
+    print(f"Songs chosen: {chosen}/5")
     return 0 if chosen == 5 else 1
+
+
+def wait_for_session(timeout: float = 20.0) -> dict[str, str]:
+    deadline = time.time() + timeout
+    last = current_session()
+    while time.time() < deadline:
+        last = current_session()
+        if last.get("title") or last.get("status"):
+            return last
+        time.sleep(1)
+    return last
+
+
+def wait_for_status(wanted: set[str], timeout: float = 8.0) -> dict[str, str]:
+    deadline = time.time() + timeout
+    last = current_session()
+    while time.time() < deadline:
+        last = current_session()
+        status = str(last.get("status") or "").lower()
+        if status in wanted:
+            return last
+        time.sleep(0.5)
+    return last
+
+
+def run_controls() -> int:
+    client = connect_client()
+    print("Media key test with YouTube Music.")
+    result = client.play_query("Believer by Imagine Dragons", open_browser=True)
+    print_choice("Believer", "Imagine Dragons", result)
+    if result.get("action") != "play":
+        print("FAIL: could not open a YouTube Music song for the media key test.")
+        return 1
+
+    before = wait_for_session()
+    print(f"Now playing: {session_label(before)}")
+    if not before.get("title") and not before.get("status"):
+        print("FAIL: Windows did not show a media session for YouTube Music.")
+        return 1
+
+    checks = []
+
+    client.control("pause")
+    paused = wait_for_status({"paused", "stopped"})
+    pause_ok = str(paused.get("status") or "").lower() in {"paused", "stopped"}
+    checks.append(("pause", pause_ok, session_label(paused)))
+
+    client.control("resume")
+    resumed = wait_for_status({"playing"})
+    resume_ok = str(resumed.get("status") or "").lower() == "playing"
+    checks.append(("resume", resume_ok, session_label(resumed)))
+
+    title_before_next = str(current_session().get("title") or "")
+    client.control("next")
+    time.sleep(3)
+    after_next = current_session()
+    next_ok = bool(after_next.get("title")) and (
+        after_next.get("title") != title_before_next
+        or str(after_next.get("status") or "").lower() == "playing"
+    )
+    if after_next.get("title") == title_before_next:
+        next_ok = False
+    checks.append(("next", next_ok, session_label(after_next)))
+
+    title_before_prev = str(current_session().get("title") or "")
+    client.control("previous")
+    time.sleep(3)
+    after_prev = current_session()
+    prev_ok = bool(after_prev.get("title")) and after_prev.get("title") != title_before_prev
+    checks.append(("previous", prev_ok, session_label(after_prev)))
+
+    failed = 0
+    print()
+    print("Media key results:")
+    for name, ok, detail in checks:
+        status = "PASS" if ok else "FAIL"
+        print(f"  {status}: {name} | {detail}")
+        if not ok:
+            failed += 1
+    return 0 if failed == 0 else 1
 
 
 def test_text(text: str, play: bool) -> int:
@@ -231,6 +335,9 @@ def test_text(text: str, play: bool) -> int:
     print(f"Intent: {result.intent}")
     if result.ignored:
         print("Ignored: wake word was not heard.")
+        return 0
+    if result.needs_song:
+        speak_or_print(result.reply or "Kaunsa gaana, sir?")
         return 0
     if result.intent in {"pause", "resume", "next", "previous"}:
         if not play:
@@ -244,15 +351,21 @@ def test_text(text: str, play: bool) -> int:
         if result.reply:
             print(f"Reply: {result.reply}")
         return 0
-    query = best_query(play_song_queries(result, commands))
+    queries = play_song_queries(result, commands)
+    query = best_query(queries)
     print(f"Song query: {query or '(none)'}")
     if not play:
-        video = choose_video(query)
-        print(f"Chosen video: {video.title}")
-        print(f"Channel: {video.channel}")
-        print(f"Watch URL: {video.watch_url}")
+        client = connect_client()
+        decision = client.choose(queries or [query])
+        print(f"Action: {decision.action}")
+        if decision.reply:
+            print(f"Reply: {decision.reply}")
+        if decision.track is not None:
+            print(f"Chosen song: {decision.track.name}")
+            print(f"Artist: {decision.track.artist_label}")
+            print(f"Watch URL: {decision.track.uri}")
         return 0
-    return play_song(connect_client(), query, open_browser=True)
+    return play_song(connect_client(), query, open_browser=True, queries=queries)
 
 
 def test_microphone(seconds: float) -> int:
@@ -265,7 +378,7 @@ def test_microphone(seconds: float) -> int:
         return 1
 
     client = connect_client()
-    print("Reaper Step 6: play a song on YouTube")
+    print("Reaper Step 6: play a song on YouTube Music")
     print("Speak one command after the prompt. Try:")
     for phrase in TEST_PHRASES:
         print(f"  {phrase}")
@@ -311,24 +424,26 @@ def test_microphone(seconds: float) -> int:
                 speak_or_print("Sorry sir, yeh abhi nahi aata")
                 print()
                 continue
-            query = best_query(play_song_queries(routed, commands))
-            play_song(client, query, open_browser=True)
+            queries = play_song_queries(routed, commands)
+            query = best_query(queries)
+            play_song(client, query, open_browser=True, queries=queries)
             print()
     except KeyboardInterrupt:
         print()
         print("Stopped.")
         return 0
-    except (RuntimeError, SpotifyError, YouTubeError) as error:
+    except (RuntimeError, SpotifyError, YouTubeMusicError) as error:
         print(f"FAIL: {error}")
         return 1
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Test song play on YouTube.")
+    parser = argparse.ArgumentParser(description="Test song play on YouTube Music.")
     parser.add_argument("--check", action="store_true", help="Run the automated checks.")
-    parser.add_argument("--experiment", action="store_true", help="Choose videos for the same 5 songs.")
+    parser.add_argument("--experiment", action="store_true", help="Choose songs for the same 5 songs.")
+    parser.add_argument("--controls", action="store_true", help="Test media keys with YouTube Music.")
     parser.add_argument("--no-open", action="store_true", help="With --experiment, do not open the browser.")
-    parser.add_argument("--text", help="Route one typed phrase. Add --play to open YouTube.")
+    parser.add_argument("--text", help="Route one typed phrase. Add --play to open YouTube Music.")
     parser.add_argument("--play", action="store_true", help="With --text, play the song or send a media key.")
     parser.add_argument(
         "--seconds",
@@ -345,6 +460,8 @@ def main() -> int:
         return run_checks()
     if args.experiment:
         return run_experiment(open_browser=not args.no_open)
+    if args.controls:
+        return run_controls()
     if args.text:
         return test_text(args.text, play=args.play)
     if args.seconds <= 0:

@@ -1,7 +1,7 @@
 """Optional Spotify Web API client. Off unless config turns it on.
 
 Playback through this API needs Spotify Premium. Keep this module unused
-until `spotify_use_web_api` is true in config.json.
+until `music_service` is `spotify` in config.json.
 """
 
 from __future__ import annotations

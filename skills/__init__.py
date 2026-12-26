@@ -1,14 +1,13 @@
 """Reaper skills. Each feature plugs in here without changing the core."""
 
-from skills.spotify import SpotifyClient, SpotifyError, use_web_api
-from skills.youtube import YouTubeError, YouTubeVideo, choose_video, play_query
+from skills.spotify import SpotifyClient, SpotifyError, music_service, use_web_api
+from skills.ytmusic import YouTubeMusicClient, YouTubeMusicError
 
 __all__ = [
     "SpotifyClient",
     "SpotifyError",
-    "YouTubeError",
-    "YouTubeVideo",
-    "choose_video",
-    "play_query",
+    "YouTubeMusicClient",
+    "YouTubeMusicError",
+    "music_service",
     "use_web_api",
 ]

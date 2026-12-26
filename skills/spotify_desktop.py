@@ -1,7 +1,7 @@
 """Unused Spotify desktop UI automation.
 
 Step 6 no longer starts songs through the Spotify window. Play uses YouTube
-unless `spotify_use_web_api` is true. This module is kept only as old notes.
+Music unless `music_service` is `spotify`. This module is kept only as old notes.
 """
 
 from __future__ import annotations
