@@ -185,6 +185,7 @@
         "band ho jao",
         "band ho ja",
         "so jao",
+        "sleep",
         "बंद हो जाओ",
         "बंद हो जा",
         "सो जाओ"
@@ -196,6 +197,7 @@
         "bilkul band ho jao",
         "bilkul band ho ja",
         "exit",
+        "off",
         "बिल्कुल बंद हो जाओ",
         "एग्जिट"
       ]
@@ -208,6 +210,7 @@
         "jaag jao",
         "jag jao",
         "start",
+        "on",
         "शुरू हो जाओ",
         "जाग जाओ",
         "स्टार्ट"

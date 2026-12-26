@@ -127,6 +127,19 @@ def exact_phrase(remainder: str, phrases: list[str], commands: dict[str, Any]) -
     return cleaned in phrases or remainder in phrases
 
 
+def phrase_matches(remainder: str, phrases: list[str], commands: dict[str, Any]) -> bool:
+    """Short English words must be the whole command. Longer phrases may sit inside it."""
+    cleaned = strip_fillers(remainder, commands)
+    for phrase in phrases:
+        if " " not in phrase and len(phrase) <= 5:
+            if cleaned == phrase or remainder == phrase:
+                return True
+            continue
+        if contains_phrase(remainder, phrase):
+            return True
+    return False
+
+
 def session_action(
     texts: list[str],
     commands: dict[str, Any],
@@ -140,9 +153,9 @@ def session_action(
         rest = remainder_text(text, commands, wake_already)
         if rest is None:
             continue
-        if any(contains_phrase(rest, phrase) for phrase in exit_phrases):
+        if phrase_matches(rest, exit_phrases, commands):
             return "exit"
-        if any(contains_phrase(rest, phrase) for phrase in sleep_phrases):
+        if phrase_matches(rest, sleep_phrases, commands):
             return "sleep"
         if exact_phrase(rest, wake_phrases, commands):
             return "wake"

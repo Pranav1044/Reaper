@@ -31,15 +31,20 @@ def run_checks() -> int:
     failed = 0
 
     print("Checking sleep, wake, and exit phrases...")
-    for phrase in ("Reaper stop", "Reaper band ho jao", "Reaper so jao"):
+    for phrase in ("Reaper stop", "Reaper band ho jao", "Reaper so jao", "Reaper sleep"):
         if not check(phrase, session_action([phrase], commands, wake_already=False) == "sleep"):
             failed += 1
-    for phrase in ("Reaper shuru ho jao", "Reaper start", "Reaper jaag jao"):
+    for phrase in ("Reaper shuru ho jao", "Reaper start", "Reaper jaag jao", "Reaper on"):
         if not check(phrase, session_action([phrase], commands, wake_already=False) == "wake"):
             failed += 1
-    for phrase in ("Reaper bilkul band ho jao", "Reaper exit"):
+    for phrase in ("Reaper bilkul band ho jao", "Reaper exit", "Reaper off"):
         if not check(phrase, session_action([phrase], commands, wake_already=False) == "exit"):
             failed += 1
+    if not check(
+        "play sleep does not sleep",
+        session_action(["Reaper play sleep"], commands, wake_already=False) is None,
+    ):
+        failed += 1
     if not check("repair alone is not a command", not known_command_text("repair", commands)):
         failed += 1
     if not check("repair with a command still counts", known_command_text("repair gaana roko", commands)):
