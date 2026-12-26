@@ -51,6 +51,8 @@ COMMAND_WAV = PROJECT_ROOT / "recordings" / "reaper_command.wav"
 PREROLL_CHUNKS = 8
 WAKE_COOLDOWN = 1.5
 COMMAND_WAIT_SECONDS = 6.0
+ANSWER_WAIT_SECONDS = 8.0
+SPEAK_WAIT_SECONDS = 30.0
 MAX_COMMAND_SECONDS = 10.0
 END_SILENCE_SECONDS = 0.9
 SPEECH_PEAK = 700
@@ -140,6 +142,14 @@ def speech_ms(pcm: bytes, peak_limit: int) -> int:
         return 0
     floor = max(loudest * SPEECH_RMS_RATIO, SPEECH_RMS_FLOOR)
     return sum(FRAME_MS for rms in rms_values if rms >= floor)
+
+
+def wait_for_speak(worker: threading.Thread, log) -> None:
+    """Return only after speech finishes, so the next listen cannot hear Reaper."""
+    worker.join(SPEAK_WAIT_SECONDS)
+    if worker.is_alive():
+        log("speak still playing, waiting until it finishes")
+        worker.join()
 
 
 def remainder_text(text: str, commands: dict[str, Any], wake_already: bool) -> str | None:
@@ -303,9 +313,7 @@ class ReaperApp:
 
         worker = threading.Thread(target=run_speak, daemon=True)
         worker.start()
-        worker.join(12)
-        if worker.is_alive():
-            self.log("speak timed out")
+        wait_for_speak(worker, self.log)
 
     def music(self) -> SpotifyClient:
         if self.client is None:
@@ -361,12 +369,24 @@ class ReaperApp:
         save_wav(COMMAND_WAV, boosted)
         return transcribe_wav(COMMAND_WAV)
 
+    def drain_mic(self, seconds: float = 0.4) -> None:
+        if self.stream is None:
+            return
+        drain_until = time.time() + seconds
+        while time.time() < drain_until:
+            try:
+                self.read_chunk()
+            except Exception:
+                break
+
     def listen_answer(self) -> dict[str, Any]:
         if self.stream is None and not self.open_mic():
             return {"status": "timeout", "transcripts": []}
         assert self.stream is not None
-        captured = collect_answer_pcm(self.stream.read, silence_seconds=COMMAND_WAIT_SECONDS)
+        self.drain_mic()
+        captured = collect_answer_pcm(self.stream.read, silence_seconds=ANSWER_WAIT_SECONDS)
         if captured.get("status") != "heard" or not captured.get("pcm"):
+            self.log("answer listen timeout")
             return {"status": "timeout", "transcripts": [], "pcm": b""}
         try:
             results = self.transcribe(captured["pcm"])
@@ -376,6 +396,7 @@ class ReaperApp:
                 self.speak(INTERNET_REPLY, important=True)
             return {"status": "timeout", "transcripts": []}
         transcripts = all_transcripts(results)
+        self.log(f"answer heard={' | '.join(transcripts) or '(nothing)'}")
         action = session_action(transcripts, self.commands, wake_already=True)
         if action in {"sleep", "exit"}:
             self.pending_session = action

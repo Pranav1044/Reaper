@@ -274,7 +274,7 @@ def decide_from_ranked(
                 action="ask_choice",
                 track=None,
                 options=[],
-                reply="Kaunsa artist, sir? Doosra artist ka naam bolo.",
+                reply="Kaunsa artist, sir?",
                 reason="rejected artist is not offered first",
                 guesses=guesses,
                 ranked=ranked,
@@ -282,23 +282,16 @@ def decide_from_ranked(
 
     options = [item.track for item in songs[:2]]
     if len(options) == 1:
-        only = options[0]
         reply = reply_template(
             commands,
             "which_artist_one",
-            "Kaunsa artist, sir? {song} by {artist}? Ya doosra artist ka naam bolo.",
-        ).format(song=only.name, artist=only.artist_label)
+            "Kaunsa artist, sir?",
+        )
     else:
-        first, second = options[0], options[1]
         reply = reply_template(
             commands,
             "which_song",
-            "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}? Ya artist ka naam bolo.",
-        ).format(
-            first_song=first.name,
-            first_artist=first.artist_label,
-            second_song=second.name,
-            second_artist=second.artist_label,
+            "Pehla ya doosra, sir?",
         )
     return SongDecision(
         action="ask_choice",
@@ -326,16 +319,11 @@ def saved_choice_decision(
         close = close_saved_matches(query, catalog)
         if close:
             options = [track_from_saved(item) for item in close]
-            first, second = options[0], options[1]
+            first = options[0]
             reply = reply_template(
                 commands,
                 "which_song",
-                "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}? Ya artist ka naam bolo.",
-            ).format(
-                first_song=first.name,
-                first_artist=first.artist_label,
-                second_song=second.name,
-                second_artist=second.artist_label,
+                "Pehla ya doosra, sir?",
             )
             return SongDecision(
                 action="ask_choice",

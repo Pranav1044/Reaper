@@ -6,8 +6,11 @@ import argparse
 import math
 import struct
 import sys
+import threading
+import time
 from pathlib import Path
 
+from core.ask import AcceptedAnswer, ask_did_you_mean, ask_question
 from core.intent import load_commands, route_text
 from core.mic_stream import SAMPLE_RATE
 from core.runtime import (
@@ -19,11 +22,13 @@ from core.runtime import (
 )
 from mic_test import SAMPLE_WIDTH, peak_amplitude
 from reaper import (
+    ANSWER_WAIT_SECONDS,
     known_command_text,
     only_wake_word,
     route_heard,
     session_action,
     speech_ms,
+    wait_for_speak,
     wake_settings,
     with_wake_word,
 )
@@ -161,6 +166,68 @@ def run_checks() -> int:
         settings["min_speech_ms"] == 350 and settings["min_peak"] == 900,
         str(settings),
     ):
+        failed += 1
+
+    print("Checking follow-up questions...")
+    replies = commands.get("replies") or {}
+    short_questions = (
+        str(replies.get("did_you_mean") or ""),
+        str(replies.get("which_song") or ""),
+        str(replies.get("which_artist_one") or ""),
+        str(replies.get("ask_song") or ""),
+    )
+    if not check(
+        "follow-up questions stay short",
+        all(text and "{" not in text and " by " not in text.lower() for text in short_questions),
+        " | ".join(short_questions),
+    ):
+        failed += 1
+    asked: list[str] = []
+    meant = ask_did_you_mean(
+        "A Very Long Song Title That Should Not Be Spoken",
+        "A Very Long Artist Name",
+        speak=asked.append,
+        listen=lambda: {"status": "heard", "transcripts": ["haan"]},
+        commands=commands,
+    )
+    if not check(
+        "did you mean does not speak the title",
+        meant.get("action") == "yes" and asked == ["Yeh sahi hai, sir?"],
+        str(asked),
+    ):
+        failed += 1
+    log_file = Path(__file__).resolve().parent / "logs" / "reaper.log"
+    before = log_file.read_text(encoding="utf-8") if log_file.exists() else ""
+    unclear = ask_question(
+        "Kaunsa gaana, sir?",
+        [AcceptedAnswer(name="song", free_text=True)],
+        speak=lambda _text: None,
+        listen=lambda: {"status": "heard", "transcripts": ["maybe later"]},
+        commands=commands,
+    )
+    after = log_file.read_text(encoding="utf-8") if log_file.exists() else ""
+    logged = after[len(before) :]
+    if not check(
+        "unclear answer is logged with the heard text",
+        unclear.get("action") == "unclear"
+        and "answer rejected reason=unclear" in logged
+        and "maybe later" in logged,
+        logged.strip() or "no new log lines",
+    ):
+        failed += 1
+    if not check("follow-up silence waits 8 seconds", ANSWER_WAIT_SECONDS == 8.0):
+        failed += 1
+
+    spoken = {"done": False}
+
+    def slow_speak() -> None:
+        time.sleep(0.3)
+        spoken["done"] = True
+
+    worker = threading.Thread(target=slow_speak)
+    worker.start()
+    wait_for_speak(worker, lambda _message: None)
+    if not check("listen waits until speech finishes", spoken["done"] and not worker.is_alive()):
         failed += 1
 
     print("Checking wake-word prefix...")
