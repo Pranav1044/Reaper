@@ -13,16 +13,14 @@ from core.media_session import current_session
 AD_REPLY = "Abhi ad chal raha hai"
 CHECK_FAILED_REPLY = "Sir, ad check nahi ho pa raha"
 POLL_SECONDS = 1.0
-PAGE_WAIT_SECONDS = 3.0
 START_GRACE_SECONDS = 25.0
 STOP_MISS_SECONDS = 8.0
 FAILURE_LIMIT = 10
 ELEMENT_GONE = -2147220991
 SKIP_NAMES = {
+    "skip",
     "skip ad",
     "skip ads",
-    "skip advertisement",
-    "skip advertisements",
 }
 AD_MARKERS = (
     "skip ad",
@@ -68,15 +66,13 @@ def normalize_name(name: str) -> str:
     return " ".join((name or "").strip().lower().split())
 
 
-def is_skip_button(name: str, ad_active: bool) -> bool:
+def is_skip_button(name: str, ad_active: bool = True) -> bool:
     cleaned = normalize_name(name)
-    if not cleaned:
+    if not cleaned or cleaned == "next":
         return False
     if any(word in cleaned for word in BLOCKED_SKIP_WORDS):
         return False
-    if cleaned in SKIP_NAMES:
-        return True
-    return cleaned == "skip" and ad_active
+    return cleaned in SKIP_NAMES
 
 
 def looks_like_ad(name: str) -> bool:
@@ -200,7 +196,6 @@ class AdWatcher:
     def _run(self) -> None:
         initialized = init_com()
         try:
-            self.stop_event.wait(PAGE_WAIT_SECONDS)
             while not self.stop_event.is_set():
                 started = time.perf_counter()
                 self._check()
@@ -266,10 +261,13 @@ class AdWatcher:
             self.ad_announced = False
             self.ad_buttons_printed = False
 
-        if snapshot["skip"]:
-            skip = self._find_skip_button(ad_active=True)
-            if skip is not None and read_enabled(skip) and self._invoke_skip(skip):
-                self.skips_clicked += 1
+        skip = self._find_skip_button()
+        if skip is not None and read_enabled(skip) and self._invoke_skip(skip):
+            self.skips_clicked += 1
+            if not self.ad_announced:
+                self.ad_announced = True
+                self.ads_seen += 1
+                print(AD_REPLY)
 
     def _print_ad_buttons(self) -> None:
         if self.ad_buttons_printed:
@@ -398,7 +396,7 @@ class AdWatcher:
                 ad = True
         skip = False
         for _element, name in named:
-            if is_skip_button(name, ad_active=ad):
+            if is_skip_button(name):
                 skip = True
                 ad = True
                 break
@@ -408,13 +406,13 @@ class AdWatcher:
             "skip": skip,
         }
 
-    def _find_skip_button(self, ad_active: bool):
+    def _find_skip_button(self):
         uia = self._automation()
         window = self._youtube_music_window(uia)
         if window is None:
             return None
         for element, name in self._walk_names(window, uia):
-            if is_skip_button(name, ad_active=ad_active):
+            if is_skip_button(name):
                 return element
         return None
 
@@ -499,3 +497,111 @@ def stop_watching() -> None:
 
 def current_watcher() -> AdWatcher | None:
     return _watcher
+
+
+CHROME_ONLY_NAMES = {
+    "minimize",
+    "maximize",
+    "restore",
+    "close",
+    "back",
+    "forward",
+    "reload",
+    "refresh",
+    "new tab",
+    "tab search",
+    "search tabs",
+    "bookmark this tab",
+    "add this page to favorites (ctrl+d)",
+    "favorites",
+    "address and search bar",
+    "view site information",
+}
+
+
+def is_browser_chrome_name(name: str) -> bool:
+    cleaned = normalize_name(name)
+    if not cleaned:
+        return True
+    if cleaned in CHROME_ONLY_NAMES:
+        return True
+    if cleaned.startswith("profile ") or " profile," in cleaned:
+        return True
+    if cleaned.endswith(" - memory usage") or "memory usage" in cleaned:
+        return True
+    return False
+
+
+def page_elements() -> dict[str, Any]:
+    from comtypes.gen.UIAutomationClient import (
+        TreeScope_Descendants,
+        UIA_ControlTypePropertyId,
+        UIA_DocumentControlTypeId,
+    )
+
+    initialized = init_com()
+    try:
+        watcher = AdWatcher(speak=False)
+        uia = watcher._automation()
+        window = watcher._youtube_music_window(uia)
+        if window is None:
+            return {"title": "", "elements": []}
+        title = read_name(window) or ""
+        document = None
+        try:
+            condition = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                UIA_DocumentControlTypeId,
+            )
+            document = window.FindFirst(TreeScope_Descendants, condition)
+        except Exception as error:
+            if not element_gone(error):
+                raise
+        root = document or window
+        elements = root.FindAll(TreeScope_Descendants, uia.CreateTrueCondition())
+        found: list[str] = []
+        if elements is None:
+            return {"title": title, "elements": found}
+        for index in range(int(elements.Length)):
+            try:
+                element = elements.GetElement(index)
+            except Exception as error:
+                if element_gone(error):
+                    continue
+                raise
+            name = read_name(element)
+            if not name or is_browser_chrome_name(name):
+                continue
+            control = ""
+            try:
+                control = str(int(element.CurrentControlType or 0))
+            except Exception as error:
+                if not element_gone(error):
+                    raise
+            found.append(f"{name} [{control}]" if control else name)
+        return {"title": title, "elements": found}
+    finally:
+        if initialized:
+            import comtypes
+
+            comtypes.CoUninitialize()
+
+
+def capture_snapshot() -> str:
+    session = current_session()
+    page = page_elements()
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    title = str(session.get("title") or "").strip() or "(no media session)"
+    lines = [
+        stamp,
+        f"session: {title}",
+        f"window: {page.get('title') or '(no YouTube Music window)'}",
+        "page:",
+    ]
+    elements = [str(item) for item in page.get("elements") or []]
+    if elements:
+        lines.extend(f"  {item}" for item in elements)
+    else:
+        lines.append("  (none)")
+    lines.append("")
+    return "\n".join(lines)
