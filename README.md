@@ -54,6 +54,18 @@ The test uses the Gemini voice in `config.json`. The default is `Laomedeia`. It 
 
 A pass is a cheerful, natural Hinglish reply, while Reaper is not detected from its own voice.
 
+## Step 5: intent routing
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python intent_test.py
+```
+
+This step needs internet for speech recognition. The command phrases live in `commands.json`. Press Enter, then say one English or Hinglish command. The test prints the matched intent. English and Hinglish pairs should print the same intent. This step does not play Spotify. Press Ctrl+C to stop.
+
+A pass is English and Hinglish phrases reaching the same action.
+
 
 
 

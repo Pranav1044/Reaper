@@ -1,0 +1,98 @@
+{
+  "wake_words": ["reaper", "रीपर"],
+  "intents": {
+    "play": {
+      "action": "play",
+      "phrases": [
+        "play song",
+        "play the song",
+        "play",
+        "put on",
+        "gaana chalao",
+        "gana chalao",
+        "gaana chala do",
+        "gana chala do",
+        "gaana baja do",
+        "gana baja do",
+        "gaana bajao",
+        "gana bajao",
+        "song chalao",
+        "song chala do",
+        "गाना चलाओ",
+        "गाना चला दो",
+        "गाना बजा दो",
+        "गाना बजाओ",
+        "गीत चलाओ"
+      ]
+    },
+    "pause": {
+      "action": "pause",
+      "phrases": [
+        "pause the song",
+        "pause song",
+        "pause",
+        "stop the song",
+        "gaana roko",
+        "gana roko",
+        "gaana rok do",
+        "gana rok do",
+        "song roko",
+        "गाना रोको",
+        "गाना रोक दो"
+      ]
+    },
+    "resume": {
+      "action": "resume",
+      "phrases": [
+        "resume the song",
+        "resume song",
+        "resume",
+        "continue the song",
+        "continue",
+        "gaana wapas chalao",
+        "gana wapas chalao",
+        "gaana phir se chalao",
+        "gana phir se chalao",
+        "गाना वापस चलाओ",
+        "गाना फिर से चलाओ"
+      ]
+    },
+    "next": {
+      "action": "next",
+      "phrases": [
+        "next song",
+        "next",
+        "skip song",
+        "skip",
+        "agla gaana",
+        "agla gana",
+        "अगला गाना"
+      ]
+    },
+    "previous": {
+      "action": "previous",
+      "phrases": [
+        "previous song",
+        "previous",
+        "last song",
+        "pichla gaana",
+        "pichla gana",
+        "pichhla gaana",
+        "पिछला गाना"
+      ]
+    },
+    "stop": {
+      "action": "stop",
+      "phrases": [
+        "stop reaper",
+        "reaper stop",
+        "stop",
+        "shut down",
+        "band ho jao",
+        "band ho ja",
+        "बंद हो जाओ",
+        "बंद हो जा"
+      ]
+    }
+  }
+}
