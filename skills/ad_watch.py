@@ -11,9 +11,13 @@ from core.config import load_config
 from core.media_session import current_session
 
 AD_REPLY = "Abhi ad chal raha hai"
+CHECK_FAILED_REPLY = "Sir, ad check nahi ho pa raha"
 POLL_SECONDS = 1.0
+PAGE_WAIT_SECONDS = 3.0
 START_GRACE_SECONDS = 25.0
 STOP_MISS_SECONDS = 8.0
+FAILURE_LIMIT = 10
+ELEMENT_GONE = -2147220991
 SKIP_NAMES = {
     "skip ad",
     "skip ads",
@@ -39,6 +43,7 @@ BLOCKED_SKIP_WORDS = (
     "install",
     "shop now",
 )
+BROWSER_MARKERS = ("google chrome", "microsoft edge", "chrome", "edge")
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -83,6 +88,32 @@ def looks_like_ad(name: str) -> bool:
     return any(marker in cleaned for marker in AD_MARKERS)
 
 
+def element_gone(error: BaseException) -> bool:
+    args = getattr(error, "args", ())
+    if args and args[0] == ELEMENT_GONE:
+        return True
+    text = str(error).lower()
+    return str(ELEMENT_GONE) in text or "unable to invoke any of the subscribers" in text
+
+
+def read_name(element) -> str | None:
+    try:
+        return str(element.CurrentName or "")
+    except Exception as error:
+        if element_gone(error):
+            return None
+        raise
+
+
+def read_enabled(element) -> bool:
+    try:
+        return bool(element.CurrentIsEnabled)
+    except Exception as error:
+        if element_gone(error):
+            return False
+        raise
+
+
 def cursor_pos() -> tuple[int, int]:
     point = POINT()
     user32.GetCursorPos(ctypes.byref(point))
@@ -113,6 +144,16 @@ def restore_foreground(hwnd: int) -> None:
     user32.AttachThreadInput(current, target_tid, False)
 
 
+def init_com() -> bool:
+    import comtypes
+
+    try:
+        comtypes.CoInitialize()
+        return True
+    except OSError:
+        return False
+
+
 class AdWatcher:
     def __init__(self, speak: bool = True) -> None:
         self.speak = speak
@@ -127,6 +168,13 @@ class AdWatcher:
         self.skips_clicked = 0
         self.focus_stolen = 0
         self.mouse_moved = 0
+        self.failures = 0
+        self.failure_logged = False
+        self.failure_spoken = False
+        self.last_window_title = ""
+        self.last_buttons: list[str] = []
+        self.last_names: list[str] = []
+        self.ad_buttons_printed = False
 
     def start(self) -> None:
         if self.thread is not None and self.thread.is_alive():
@@ -136,6 +184,10 @@ class AdWatcher:
         self.stop_event.clear()
         self.started_at = time.time()
         self.last_music_at = self.started_at
+        self.failures = 0
+        self.failure_logged = False
+        self.failure_spoken = False
+        self.ad_buttons_printed = False
         self.thread = threading.Thread(target=self._run, name="reaper-ad-watch", daemon=True)
         self.thread.start()
 
@@ -146,14 +198,43 @@ class AdWatcher:
             thread.join(timeout=2.0)
 
     def _run(self) -> None:
-        while not self.stop_event.is_set():
-            started = time.perf_counter()
+        initialized = init_com()
+        try:
+            self.stop_event.wait(PAGE_WAIT_SECONDS)
+            while not self.stop_event.is_set():
+                started = time.perf_counter()
+                self._check()
+                self.last_poll_seconds = time.perf_counter() - started
+                self.stop_event.wait(POLL_SECONDS)
+        finally:
+            if initialized:
+                import comtypes
+
+                comtypes.CoUninitialize()
+
+    def _check(self) -> None:
+        try:
+            self._poll()
+        except Exception:
             try:
                 self._poll()
             except Exception as error:
-                print(f"Ad watch skipped a check ({error}).")
-            self.last_poll_seconds = time.perf_counter() - started
-            self.stop_event.wait(POLL_SECONDS)
+                self._note_failure(error)
+                return
+        self.failures = 0
+        self.failure_logged = False
+        self.failure_spoken = False
+
+    def _note_failure(self, error: BaseException) -> None:
+        self.failures += 1
+        if not self.failure_logged:
+            print(f"Ad watch skipped a check ({error}).")
+            self.failure_logged = True
+        if self.failures >= FAILURE_LIMIT and not self.failure_spoken:
+            self.failure_spoken = True
+            print(CHECK_FAILED_REPLY)
+            if self.speak:
+                threading.Thread(target=self._speak_line, args=(CHECK_FAILED_REPLY,), daemon=True).start()
 
     def _poll(self) -> None:
         session = current_session()
@@ -178,21 +259,38 @@ class AdWatcher:
             self.ad_announced = True
             self.ads_seen += 1
             print(AD_REPLY)
+            self._print_ad_buttons()
             if self.speak:
-                threading.Thread(target=self._speak_ad, daemon=True).start()
+                threading.Thread(target=self._speak_line, args=(AD_REPLY,), daemon=True).start()
         if not ad_active:
             self.ad_announced = False
+            self.ad_buttons_printed = False
 
-        skip = snapshot["skip_element"]
-        if skip is not None and bool(skip.CurrentIsEnabled):
-            if self._invoke_skip(skip):
+        if snapshot["skip"]:
+            skip = self._find_skip_button(ad_active=True)
+            if skip is not None and read_enabled(skip) and self._invoke_skip(skip):
                 self.skips_clicked += 1
 
-    def _speak_ad(self) -> None:
+    def _print_ad_buttons(self) -> None:
+        if self.ad_buttons_printed:
+            return
+        self.ad_buttons_printed = True
+        print(f"Ad check window: {self.last_window_title or '(no browser window)'}")
+        if self.last_buttons:
+            print("Ad check buttons: " + ", ".join(self.last_buttons))
+        else:
+            print("Ad check buttons: (none)")
+        skip_names = [name for name in self.last_names if "skip" in name.lower() or looks_like_ad(name)]
+        if skip_names:
+            print("Ad check skip or ad names: " + ", ".join(skip_names))
+        else:
+            print("Ad check skip or ad names: (none)")
+
+    def _speak_line(self, line: str) -> None:
         try:
             from core.voice import VoiceReply
 
-            VoiceReply().speak(AD_REPLY)
+            VoiceReply().speak(line)
         except Exception as error:
             print(f"Ad reply skipped ({error}).")
 
@@ -209,61 +307,116 @@ class AdWatcher:
         uia.AutoSetFocus = False
         return uia
 
+    def _window_handle(self, element) -> int:
+        try:
+            return int(element.CurrentNativeWindowHandle or 0)
+        except Exception as error:
+            if element_gone(error):
+                return 0
+            raise
+
     def _youtube_music_window(self, uia):
         root = uia.GetRootElement()
         walker = uia.ControlViewWalker
         child = walker.GetFirstChildElement(root)
+        foreground = int(user32.GetForegroundWindow() or 0)
+        foreground_match = None
+        music = None
         fallback = None
         while child:
-            name = str(child.CurrentName or "")
-            if "YouTube Music" in name:
-                return child
-            if fallback is None and "Edge" in name and "music.youtube.com" in name:
-                fallback = child
+            name = read_name(child)
+            if name is None:
+                child = walker.GetNextSiblingElement(child)
+                continue
+            lowered = name.lower()
+            music_title = "YouTube Music" in name
+            browser_title = "youtube" in lowered and any(marker in lowered for marker in BROWSER_MARKERS)
+            if music_title or browser_title:
+                if foreground and self._window_handle(child) == foreground:
+                    foreground_match = child
+                if music_title and music is None:
+                    music = child
+                elif browser_title and fallback is None:
+                    fallback = child
             child = walker.GetNextSiblingElement(child)
-        return fallback
+        return foreground_match or music or fallback
+
+    def _walk_names(self, window, uia) -> list[tuple[Any, str]]:
+        from comtypes.gen.UIAutomationClient import TreeScope_Descendants, UIA_ButtonControlTypeId
+
+        elements = window.FindAll(TreeScope_Descendants, uia.CreateTrueCondition())
+        named: list[tuple[Any, str]] = []
+        buttons: list[str] = []
+        names: list[str] = []
+        if elements is None:
+            self.last_buttons = []
+            self.last_names = []
+            return named
+        for index in range(int(elements.Length)):
+            try:
+                element = elements.GetElement(index)
+            except Exception as error:
+                if element_gone(error):
+                    continue
+                raise
+            name = read_name(element)
+            if not name:
+                continue
+            named.append((element, name))
+            names.append(name)
+            try:
+                if int(element.CurrentControlType or 0) == UIA_ButtonControlTypeId:
+                    buttons.append(name)
+            except Exception as error:
+                if not element_gone(error):
+                    raise
+        self.last_buttons = buttons
+        self.last_names = names
+        return named
 
     def _read_player(self) -> dict[str, Any]:
         empty = {
             "playing": False,
             "ad": False,
             "skip": False,
-            "skip_element": None,
         }
         uia = self._automation()
         window = self._youtube_music_window(uia)
         if window is None:
+            self.last_window_title = ""
+            self.last_buttons = []
+            self.last_names = []
             return empty
-        from comtypes.gen.UIAutomationClient import TreeScope_Descendants
-
-        elements = window.FindAll(TreeScope_Descendants, uia.CreateTrueCondition())
-        if elements is None:
-            return empty
-        named: list[tuple[Any, str]] = []
+        self.last_window_title = read_name(window) or ""
+        named = self._walk_names(window, uia)
         ad = False
         playing = False
-        for index in range(elements.Length):
-            element = elements.GetElement(index)
-            name = str(element.CurrentName or "")
-            if not name:
-                continue
-            named.append((element, name))
+        for _element, name in named:
             if name == "Pause":
                 playing = True
             if looks_like_ad(name):
                 ad = True
-        skip_element = None
-        for element, name in named:
+        skip = False
+        for _element, name in named:
             if is_skip_button(name, ad_active=ad):
-                skip_element = element
+                skip = True
                 ad = True
                 break
         return {
             "playing": playing,
             "ad": ad,
-            "skip": skip_element is not None,
-            "skip_element": skip_element,
+            "skip": skip,
         }
+
+    def _find_skip_button(self, ad_active: bool):
+        uia = self._automation()
+        window = self._youtube_music_window(uia)
+        if window is None:
+            return None
+        for element, name in self._walk_names(window, uia):
+            if is_skip_button(name, ad_active=ad_active):
+                return element
+        return None
 
     def _invoke_skip(self, element) -> bool:
         from comtypes.gen.UIAutomationClient import (
@@ -271,13 +424,24 @@ class AdWatcher:
             UIA_InvokePatternId,
         )
 
+        name = read_name(element) or "Skip"
         before_focus = foreground_window()
         before_mouse = cursor_pos()
-        pattern = element.GetCurrentPattern(UIA_InvokePatternId)
+        try:
+            pattern = element.GetCurrentPattern(UIA_InvokePatternId)
+        except Exception as error:
+            if element_gone(error):
+                return False
+            raise
         if pattern is None:
             return False
         invoke = pattern.QueryInterface(IUIAutomationInvokePattern)
-        invoke.Invoke()
+        try:
+            invoke.Invoke()
+        except Exception as error:
+            if element_gone(error):
+                return False
+            raise
         time.sleep(0.15)
         after_focus = foreground_window()
         after_mouse = cursor_pos()
@@ -286,8 +450,30 @@ class AdWatcher:
         if after_focus[0] != before_focus[0]:
             self.focus_stolen += 1
             restore_foreground(before_focus[0])
-        print(f"Clicked YouTube Skip: {element.CurrentName}")
+        print(f"Clicked YouTube Skip: {name}")
         return True
+
+
+def browser_buttons() -> dict[str, Any]:
+    initialized = init_com()
+    try:
+        watcher = AdWatcher(speak=False)
+        uia = watcher._automation()
+        window = watcher._youtube_music_window(uia)
+        if window is None:
+            return {"title": "", "buttons": []}
+        title = read_name(window) or ""
+        watcher._walk_names(window, uia)
+        return {
+            "title": title,
+            "buttons": list(watcher.last_buttons),
+            "names": list(watcher.last_names),
+        }
+    finally:
+        if initialized:
+            import comtypes
+
+            comtypes.CoUninitialize()
 
 
 def start_watching(config: dict[str, Any] | None = None, speak: bool = True) -> AdWatcher | None:
