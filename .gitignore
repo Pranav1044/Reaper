@@ -31,8 +31,10 @@ recordings/
 # Offline Vosk models, downloaded on first Step 2 run
 models/
 
-# Cached voice replies
+# Cached voice replies and local song memory
 cache/
+cache/song_memory.json
+cache/song_choices.json
 *.mp3
 
 # OS

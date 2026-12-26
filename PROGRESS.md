@@ -14,10 +14,12 @@ Do not put API keys, Spotify secrets, passwords, or other credentials in this fi
 | 4 | Voice replies | Passed |
 | 5 | Intent routing | Passed |
 | 6 | Song play | Passed |
-| 7 | Playback controls | Not started |
+| 7 | Playback controls | Built, waiting for laptop confirmation |
 | 8 | Silent auto-start | Not started |
 
-Current step: **Steps 1-6 passed**. Next is **Step 7**: pause, resume, next, and previous. Do not start Step 7 until Pranav asks.
+Current step: **Steps 1-6 passed**. **Step 7** is built and waiting for Pranav to confirm pause, resume, next, previous, the which-one follow-up, and song memory on the laptop. Do not start Step 8 until Pranav asks.
+
+No current step builds the main app that listens continuously for `Reaper` with no keyboard input. Test scripts may still ask for Enter. Step 8 will build that continuous listener, with silent auto-start.
 
 `music_service` is `ytmusic`. Spotify code stays off until Pranav says he has Premium.
 
@@ -43,21 +45,24 @@ Ad-detect branch: `cursor/reaper-ad-detect-3e3f`
 
 Ad-detect pull request: https://github.com/Pranav1044/Reaper/pull/11
 
-These Step 6 branches are not merged into `main`. Ask Pranav before merging.
+Latest Step 7 branch: `cursor/reaper-step7-playback-controls-104d`
+
+These Step 6 and Step 7 branches are not merged into `main`. Ask Pranav before merging.
 
 ## What is built
 
 - Wake word, speech to text, voice replies, and intent routing from Steps 1-5.
 - Play song opens a matching YouTube Music watch URL in the default browser.
 - Auto-skip watches the YouTube Music page and presses YouTube's own Skip button.
-- Pause, resume, next, and previous can send Windows media keys. That is existing Step 6 wiring, not a started Step 7.
+- Pause, resume, next, and previous press the YouTube Music player buttons first, then the Windows media session, then a media key. Pause leaves a paused song paused. Resume leaves a playing song playing.
+- After Reaper asks which song, it listens immediately. The answer does not need Enter or `Reaper`.
 - Spotify Web API and desktop Spotify automation stay in the repo and stay unused while `music_service` is `ytmusic`.
 
 ## Voice
 
 The main voice is Gemini TTS, model `gemini-3.8-flash-tts`, voice `Laomedeia`, style `cheerful, energetic and natural, speaking Hinglish`. Replies are short Hinglish, in Roman script by default.
 
-Fallbacks, in order: edge-tts with `hi-IN-SwaraNeural`, then offline pyttsx3. Live lines fall back if Gemini takes over 2 seconds, fails, or hits the quota. Common replies are cached. The microphone stays off while Reaper is speaking.
+Fallbacks, in order: edge-tts with `hi-IN-SwaraNeural`, then offline pyttsx3. Live lines fall back if Gemini takes over 5 seconds, fails, or hits the quota. Common replies are cached. The microphone stays off while Reaper is speaking.
 
 Step 4 passed on the laptop: the replies sounded cheerful and natural, and Reaper did not wake itself.
 
@@ -67,7 +72,12 @@ Step 4 passed on the laptop: the replies sounded cheerful and natural, and Reape
 - The song query comes from the speech alternatives after removing `Reaper` and the command words. A request may name the artist.
 - Search uses YouTube Music. The chosen watch URL is confirmed with YouTube oEmbed, then opened as `https://music.youtube.com/watch?v=...`.
 - Remix, mix, live, and cover versions are scored down. An exact or solo artist match is preferred, so the official song beats a remix or a collaboration when the artist was named.
-- If the match is unsure, Reaper asks which song, or asks "did you mean". Liked songs are unused for now.
+- If a song is not saved, Reaper asks which artist, even when one match looks likely. It offers up to 2 choices, or another artist name. Liked songs are unused for now.
+- After a successful open, the song, artist, and video link are saved in `cache/song_memory.json`. That file stays out of git.
+- The next request plays the saved song directly. Small speech mistakes such as `hop` for `hope` still match. Two close saved songs ask again.
+- `Play <song> by <artist>` plays that artist and updates the saved choice.
+- `Galat gaana` or `artist badlo` forgets the last played song, including spellings such as `hop` and `hope`, stops that song, and asks again without offering the rejected artist first. `Ye gaana bhool jao`, `forget song <name>`, and `<name> bhool jao` delete it. Reaper says what was removed, or `Sir, woh gaana saved nahi tha`.
+- If a saved link no longer works, Reaper searches again.
 - The 26 Dec 2026 YouTube Music experiment chose **5/5** songs:
   - Tum Hi Ho by Arijit Singh: `Tum Hi Ho` (Arijit Singh) `https://music.youtube.com/watch?v=fsiPzT50ZiM`
   - Kesariya by Arijit Singh: `Kesariya (From "Brahmastra")` (Arijit Singh) `https://music.youtube.com/watch?v=NJAv_7lHUIU`
@@ -115,12 +125,12 @@ pip install -r requirements.txt
 
 `config.json` is local and gitignored. Copy `config.example.json` to `config.json` if needed. Paste keys only into `config.json`.
 
-The current Step 6 code is on `cursor/reaper-ad-detect-3e3f`.
+The current Step 7 code is on `cursor/reaper-step7-playback-controls-104d`.
 
 ```powershell
 git fetch origin
-git checkout cursor/reaper-ad-detect-3e3f
-git pull origin cursor/reaper-ad-detect-3e3f
+git checkout cursor/reaper-step7-playback-controls-104d
+git pull origin cursor/reaper-step7-playback-controls-104d
 ```
 
 ### Step 1
@@ -191,7 +201,7 @@ python spotify_test.py
 
 `--ad-capture` logs the media session title and the YouTube Music page elements once a second until Ctrl+C. The log stays in `logs/ad_capture.log` and is not committed.
 
-`--controls` sends pause, resume, next, and previous. That check belongs to Step 7 and has not been started as Step 7.
+`--controls` still sends pause, resume, next, and previous. The Step 7 test is `python controls_test.py`.
 
 The microphone test needs internet. Press Enter, then say one play command that starts with Reaper. Say `Reaper stop` to stop watching.
 
@@ -199,25 +209,44 @@ Pass: the requested song opens on YouTube Music, and a skippable ad is skipped w
 
 ### Step 7
 
-Not started. Next work, only when Pranav asks: pause, resume, next, and previous.
+```powershell
+git fetch origin
+git checkout cursor/reaper-step7-playback-controls-104d
+git pull origin cursor/reaper-step7-playback-controls-104d
+python controls_test.py --check
+python controls_test.py --live
+python controls_test.py
+```
+
+`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks a question, including `Kaunsa gaana, sir?` or which artist, answer immediately with the song name or the artist name, `first` / `pehla` / `pahla` / `pehle wala`, or `second` / `doosra` / `dusra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` forgets that song, stops it, and asks again without offering the rejected artist first. `Reaper ye gaana bhool jao`, `Reaper forget song Hope`, or `Reaper Hope bhool jao` deletes the saved song.
+
+Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing. The which-one answer works without Enter and without Reaper. The first play of an unsaved song asks, and the second play uses the saved choice.
+
+Step 7 is built. It has not been confirmed on the laptop yet.
+
+### Step 8
+
+Not started. When Pranav asks, Step 8 builds silent auto-start and the main app loop. That app listens continuously for `Reaper` with no keyboard input, runs with no console after login, runs only once, and stops by voice.
 
 ## Known problems
 
 - Speech recognition often mishears the wake word as repair, rip, ripa, report, repeat, kripa, or kripya, and the Hindi forms रिपेयर, रिप, रिपोर्ट, कृपा, and कृपया.
 - Song names are often misheard. In Step 3, "Hope" was heard as "hop", and "Mudda" was ranked behind "Munda". The intended name did appear in the alternatives.
-- Gemini TTS can hang or take longer than 2 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
+- Gemini TTS can hang or take longer than 5 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
 - The PRD diagram image is referenced by `docs/PRD.md` and is not in this repository.
 - YouTube Music autoplay depends on the browser. The play path opens the watch URL.
 - On 26 Dec 2026 the Spotify desktop experiment played **0/5**. It resumed the previous song instead of the search result. That path stays unused.
 - On this Cloud Agent VM, YouTube and YouTube Music often showed Google's unusual-traffic check, so playback, media keys, and a live Skip click could not be confirmed here.
 - The laptop capture log is not in this repository. The replay test uses `ad_replay_fixture.txt`, written from the capture evidence Pranav reported.
-- Step 7 has not been tested as its own step. Media keys were only wired during Step 6.
-- Step 8, silent auto-start, is not built.
+- Step 7 still needs Pranav's laptop confirmation for pause, resume, next, previous, the which-one follow-up, and song memory.
+- On this Cloud Agent VM, YouTube Music opened the Believer watch URL, but the song stayed paused on a loading page. Play, the media session, and the media key did not start playback here, so the live Step 7 check could not confirm pause, resume, next, or previous on this VM.
+- Step 8, silent auto-start and continuous Reaper listening with no keyboard input, is not built.
+- This Cloud Agent VM has no microphone, so the live which-one listen path could not be spoken here. The automated answer, retry, and 8-second silence checks did run.
 
 ## Not yet tested
 
-- Step 7 as a confirmed step: pause, resume, next, and previous on the laptop.
-- Step 8 silent auto-start.
+- Step 7 on the laptop: pause, resume, next, and previous by voice, the which-one follow-up with no Enter and no Reaper, and song memory.
+- Step 8 silent auto-start and continuous Reaper listening.
 - Spotify play, which stays off until Pranav has Premium.
 - Volume commands, app control, and chat mode.
 
@@ -258,7 +287,7 @@ Not started. Next work, only when Pranav asks: pause, resume, next, and previous
 - The style is `cheerful, energetic and natural, speaking Hinglish`.
 - Roman script is the default reply script. Devanagari versions stay in the config.
 - Common replies are pre-generated as 4 cached variations.
-- New text is generated live. If that takes over 2 seconds, fails, or hits the quota, fall back to edge-tts, then pyttsx3.
+- New text is generated live. If that takes over 5 seconds, fails, or hits the quota, fall back to edge-tts, then pyttsx3.
 - The microphone stays off while Reaper is speaking.
 
 ### Step 5
@@ -282,6 +311,25 @@ Not started. Next work, only when Pranav asks: pause, resume, next, and previous
 - Automated matching cases live in `spotify_cases.json`.
 - Liked songs are unused for now.
 
+### Step 7
+
+- Pause, resume, next, and previous stay on YouTube Music while `music_service` is `ytmusic`.
+- YouTube Music player buttons are tried first: Play, Pause, Next, and Previous. The Windows media session is next. A Windows media key is the fallback.
+- Pause does not toggle. If the song is already paused, it stays paused. If the song is already playing, resume leaves it playing.
+- The media-key sender now uses the full 64-bit Windows INPUT size, so Windows accepts the key.
+- Whenever a reply asks a question, Reaper waits for the answer. The shared waiter is `core/ask.py`. A skill gives the question, the accepted answers, and what to do with each. Listening starts after Reaper finishes speaking, with no Enter in the main app and no `Reaper`.
+- This waiter is used for `Kaunsa gaana, sir?`, which artist, `Did you mean...?`, and later confirmations such as shutdown or delete. Yes and no accept `haan`, `ji`, `kar do`, `nahi`, `mat karo`, and `rehne do`. `Cancel` or `rehne do` always ends the question.
+- An unclear answer is asked once more, and is never treated as yes or as a new command. After 8 seconds of silence, Reaper says `Theek hai sir` and does nothing.
+- The answer is matched against the offered choices first. `first` may be heard as `pehla`, `pahla`, `pehle`, `pahle`, `पहला`, `पहले`, `pehli`, or `1`. `second` may be heard as `dusra`, `doosra`, `doosre`, `दूसरा`, `दूसरे`, or `2`. `first` plays the first offered result and its stored video ID. A new artist is searched only when the answer matches no number and no offered artist, and that result is confirmed before play or save. An answer word is never saved as a song alias. `Cancel` or `rehne do` cancels.
+- The which-one answer uses the same shared waiter.
+- Test scripts may still use Enter. The main app must not.
+- Unsaved songs ask which artist. A successful open saves the song, artist, and link. The next play uses that saved choice.
+- No new library was added.
+
+### Step 8
+
+- Step 8 builds silent auto-start and the main app that listens continuously for `Reaper` with no keyboard input.
+
 ## Later ideas
 
 These are not the next step unless Pranav asks for them.
@@ -290,7 +338,7 @@ These are not the next step unless Pranav asks for them.
 - Open and close apps and websites.
 - Chat mode for open questions.
 - Time and date, files and folders, typing, and window control.
-- Silent auto-start is Step 8, not a later idea, and it is not started.
+- Silent auto-start is Step 8, not a later idea, and it is not started. Continuous listening for `Reaper` with no keyboard input is also Step 8.
 
 Shutdown, delete, and send actions always ask for a spoken confirmation.
 

@@ -7,3 +7,4 @@
 - Update `PROGRESS.md` after each passed step.
 - Never save API keys or passwords in the repo.
 - Where `PROGRESS.md` records a later decision that differs from the PRD, follow `PROGRESS.md`.
+- Every new question must use the shared waiter in `core/ask.py`. Speak the question, then listen at once with no Enter and no `Reaper`.

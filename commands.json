@@ -42,6 +42,8 @@
     "haan",
     "han",
     "ha",
+    "ji",
+    "kar do",
     "yes",
     "yeah",
     "theek",
@@ -57,6 +59,7 @@
   "confirm_no": [
     "nahi",
     "nahin",
+    "mat karo",
     "no",
     "galat",
     "galat gaana",
@@ -66,16 +69,72 @@
     "गलत",
     "गलत गाना"
   ],
-  "choice_first": ["first", "pehla", "pehle", "one", "1", "पहला", "पहले"],
-  "choice_second": ["second", "doosra", "dusra", "two", "2", "दूसरा"],
+  "choice_first": [
+    "first",
+    "first one",
+    "pehla",
+    "pahla",
+    "pehla wala",
+    "pahla wala",
+    "pehle",
+    "pahle",
+    "pehle wala",
+    "pahle wala",
+    "pehli",
+    "pahli",
+    "one",
+    "1",
+    "पहला",
+    "पहले",
+    "पहली",
+    "पहला वाला",
+    "पहले वाला"
+  ],
+  "choice_second": [
+    "second",
+    "second one",
+    "doosra",
+    "doosra wala",
+    "doosre",
+    "doosre wala",
+    "dusra",
+    "dusra wala",
+    "dusre",
+    "two",
+    "2",
+    "दूसरा",
+    "दूसरे",
+    "दूसरा वाला",
+    "दूसरे वाला"
+  ],
+  "choice_cancel": [
+    "cancel",
+    "cancel karo",
+    "rehne do",
+    "rehne de",
+    "रहने दो",
+    "रहने दे",
+    "कैंसल"
+  ],
   "replies": {
     "ask_song": "Kaunsa gaana, sir?",
     "unsupported": "Sorry sir, yeh abhi nahi aata",
     "did_you_mean": "Did you mean {song} by {artist}?",
-    "which_song": "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}?",
+    "which_song": "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}? Ya artist ka naam bolo.",
+    "which_artist_one": "Kaunsa artist, sir? {song} by {artist}? Ya doosra artist ka naam bolo.",
+    "song_forgotten": "Hata diya sir: {song} by {artist}",
+    "song_not_saved": "Sir, woh gaana saved nahi tha",
+    "song_wrong": "Theek hai sir, artist phir se poochti hoon",
     "playing": "Ji sir, abhi chalati hoon!",
     "search_opened": "Sir, search khol diya hai, aap play daba do",
-    "not_found": "Sorry sir, yeh gaana nahi mila"
+    "not_found": "Sorry sir, yeh gaana nahi mila",
+    "paused": "Rok diya sir",
+    "resumed": "Wapas chala diya sir",
+    "next": "Agla gaana, sir",
+    "previous": "Pichla gaana, sir",
+    "control_failed": "Sorry sir, yeh control nahi chal paya",
+    "choice_cancelled": "Theek hai sir",
+    "choice_timeout": "Theek hai sir"
   },
   "intents": {
     "pause": {
@@ -204,6 +263,34 @@
         "पुराना वाला गाना",
         "पुराने वाले गाना",
         "पहले वाला गाना"
+      ]
+    },
+    "wrong_song": {
+      "action": "wrong_song",
+      "phrases": [
+        "galat gaana",
+        "galat gana",
+        "wrong song",
+        "artist badlo",
+        "artist badal do",
+        "artist change",
+        "गलत गाना",
+        "आर्टिस्ट बदलो"
+      ]
+    },
+    "forget_song": {
+      "action": "forget_song",
+      "phrases": [
+        "ye gaana bhool jao",
+        "ye gana bhool jao",
+        "yeh gaana bhool jao",
+        "forget this song",
+        "forget the song",
+        "forget song",
+        "bhool jao",
+        "भूल जाओ",
+        "यह गाना भूल जाओ",
+        "ये गाना भूल जाओ"
       ]
     },
     "play": {

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.answer_listen import resolve_choice
 from core.config import load_config
 from core.intent import load_commands
-from core.media_keys import send_action
-from core.song_match import SongDecision, Track, choose_song
+from core.playback import apply_control
+from core.song_match import SongDecision, Track, artist_confirmed, choose_song, split_song_artist
+from core.song_memory import forget_song, forgotten_reply, lookup_saved, remember_song
 from skills.ytmusic import YouTubeMusicClient, YouTubeMusicError
 
 SpotifyError = YouTubeMusicError
@@ -58,8 +60,13 @@ class SpotifyClient:
             raise SpotifyError("YouTube Music is not ready.")
         return self.ytmusic
 
-    def choose(self, queries: list[str]) -> SongDecision:
-        return choose_song(queries, self, load_commands())
+    def choose(
+        self,
+        queries: list[str],
+        memory: dict[str, Any] | None = None,
+        reject_artist: str = "",
+    ) -> SongDecision:
+        return choose_song(queries, self, load_commands(), memory=memory, reject_artist=reject_artist)
 
     def play_query(
         self,
@@ -82,8 +89,227 @@ class SpotifyClient:
                 "url": "",
                 "reply": decision.reply,
                 "reason": decision.reason,
+                "options": [
+                    {
+                        "id": track.id,
+                        "uri": track.uri,
+                        "name": track.name,
+                        "artists": list(track.artists),
+                    }
+                    for track in decision.options
+                ],
+                "decision": decision,
             }
-        return self.play_track(decision.track, open_browser=open_browser, query=query)
+        return self.play_saved_or_track(
+            decision.track,
+            open_browser=open_browser,
+            query=query,
+            from_memory=decision.reason == "saved song",
+        )
+
+    def play_query_with_choice(
+        self,
+        query: str,
+        *,
+        open_browser: bool = True,
+        queries: list[str] | None = None,
+        speak=None,
+        listen=None,
+        reject_artist: str = "",
+    ) -> dict[str, Any]:
+        search_queries = [item for item in (queries or [query]) if str(item).strip()]
+        if not search_queries and query.strip():
+            search_queries = [query]
+        decision = self.choose(search_queries, reject_artist=reject_artist)
+        if decision.action == "play" and decision.track is not None:
+            played = self.play_saved_or_track(
+                decision.track,
+                open_browser=open_browser,
+                query=query,
+                from_memory=decision.reason == "saved song",
+            )
+            if played.get("action") != "ask_choice":
+                return played
+            retry = played.get("decision")
+            if retry is None or retry.action != "ask_choice":
+                return played
+            decision = retry
+        if decision.action == "ask_confirm" and decision.track is not None:
+            from core.ask import ask_did_you_mean
+
+            asked = ask_did_you_mean(
+                decision.track.name,
+                decision.track.artist_label,
+                speak=speak,
+                listen=listen,
+            )
+            if asked.get("action") == "yes":
+                played = self.play_track(decision.track, open_browser=open_browser, query=query)
+                self._remember_if_opened(played, open_browser, heard=query)
+                return played
+            return {
+                "query": query,
+                "action": asked.get("action"),
+                "confirmed": False,
+                "opened": False,
+                "title": "",
+                "artist": "",
+                "url": "",
+                "reply": asked.get("reply") or "",
+                "reason": "did you mean was not accepted",
+            }
+        if decision.action != "ask_choice":
+            return {
+                "query": query,
+                "action": decision.action,
+                "confirmed": False,
+                "opened": False,
+                "title": decision.track.name if decision.track is not None else "",
+                "artist": decision.track.artist_label if decision.track is not None else "",
+                "url": "",
+                "reply": decision.reply,
+                "reason": decision.reason,
+            }
+        resolved = resolve_choice(decision, listen=listen, speak=speak)
+        if resolved.get("action") == "other_artist":
+            song = ""
+            if decision.guesses:
+                song = decision.guesses[0].song or decision.guesses[0].query
+            artist = str(resolved.get("artist") or "")
+            named = f"{song} by {artist}".strip()
+            chosen = self.choose([named])
+            if chosen.action == "play" and chosen.track is not None and artist_confirmed(chosen.track, artist):
+                played = self.play_track(chosen.track, open_browser=open_browser, query=song or query)
+                played["choice_transcripts"] = resolved.get("transcripts") or []
+                self._remember_if_opened(played, open_browser, heard=song or query)
+                return played
+            reason = "new artist was not confirmed"
+            if chosen.track is not None:
+                reason = (
+                    f"new artist was not confirmed: heard {artist!r}, "
+                    f"found {chosen.track.name} by {chosen.track.artist_label}"
+                )
+            print(f"Song was not played or saved: {reason}")
+            return {
+                "query": query,
+                "action": "not_found",
+                "confirmed": False,
+                "opened": False,
+                "title": "",
+                "artist": "",
+                "url": "",
+                "reply": "Sorry sir, yeh gaana nahi mila",
+                "reason": reason,
+                "choice_transcripts": resolved.get("transcripts") or [],
+            }
+        if resolved.get("action") == "play" and resolved.get("track") is not None:
+            played = self.play_track(resolved["track"], open_browser=open_browser, query=query)
+            played["choice_transcripts"] = resolved.get("transcripts") or []
+            self._remember_if_opened(played, open_browser, heard=query)
+            return played
+        return {
+            "query": query,
+            "action": resolved.get("action"),
+            "confirmed": False,
+            "opened": False,
+            "title": "",
+            "artist": "",
+            "url": "",
+            "reply": resolved.get("reply") or "",
+            "reason": "choice was cancelled, unclear, or timed out",
+            "choice_transcripts": resolved.get("transcripts") or [],
+        }
+
+    def play_saved_or_track(
+        self,
+        track: Track,
+        open_browser: bool = True,
+        query: str = "",
+        from_memory: bool = False,
+    ) -> dict[str, Any]:
+        if from_memory and self.ytmusic is not None:
+            try:
+                self.ytmusic.confirm_track(track)
+            except YouTubeMusicError:
+                forget_song(track.name)
+                guess = split_song_artist(query or track.name, load_commands())
+                retry = f"{guess.song} by {track.artist_label}".strip()
+                decision = self.choose([retry if track.artist_label else guess.song])
+                if decision.action == "play" and decision.track is not None:
+                    played = self.play_track(decision.track, open_browser=open_browser, query=query)
+                    self._remember_if_opened(played, open_browser)
+                    return played
+                return {
+                    "query": query,
+                    "action": decision.action,
+                    "confirmed": False,
+                    "opened": False,
+                    "title": "",
+                    "artist": "",
+                    "url": "",
+                    "reply": decision.reply,
+                    "reason": "saved link failed, searched again",
+                    "decision": decision,
+                }
+        played = self.play_track(track, open_browser=open_browser, query=query)
+        if from_memory or (query and split_song_artist(query, load_commands()).artist):
+            self._remember_if_opened(played, open_browser)
+        return played
+
+    def _remember_if_opened(self, played: dict[str, Any], open_browser: bool, heard: str = "") -> None:
+        if not open_browser:
+            print("Song was not saved: the browser was not asked to open.")
+            return
+        if not played.get("opened") or played.get("action") != "play":
+            print(f"Song was not saved: {played.get('reason') or 'the song did not open'}")
+            return
+        remember_song(
+            str(played.get("title") or played.get("query") or ""),
+            str(played.get("artist") or ""),
+            str(played.get("url") or ""),
+            str(played.get("video_id") or ""),
+            heard=heard or str(played.get("query") or ""),
+        )
+
+    def forget_last(self, query: str = "") -> dict[str, Any]:
+        removed = forget_song(query)
+        return {
+            "removed": bool(removed),
+            "song": (removed or {}).get("song") or "",
+            "artist": (removed or {}).get("artist") or "",
+            "reply": forgotten_reply(removed),
+        }
+
+    def replay_after_wrong(self, speak=None, listen=None) -> dict[str, Any]:
+        from core.song_memory import load_memory
+
+        memory = load_memory()
+        last = str(memory.get("last") or "")
+        saved = lookup_saved(last, memory) if last else None
+        if saved is None and last:
+            saved = (memory.get("songs") or {}).get(last)
+        song = str((saved or {}).get("song") or last)
+        artist = str((saved or {}).get("artist") or "")
+        forgotten = self.forget_last()
+        try:
+            self.control("pause")
+        except Exception:
+            pass
+        if speak and forgotten.get("reply"):
+            speak(str(forgotten.get("reply")))
+        if not song:
+            return {
+                "action": "not_found",
+                "reply": forgotten.get("reply") or "Sir, woh gaana saved nahi tha",
+                "opened": False,
+            }
+        return self.play_query_with_choice(
+            song,
+            open_browser=True,
+            speak=speak,
+            listen=listen,
+            reject_artist=artist,
+        )
 
     def play_track(
         self,
@@ -132,5 +358,22 @@ class SpotifyClient:
             return self.api.currently_playing_name()
         return ""
 
-    def control(self, action: str) -> None:
-        send_action(action)
+    def control(self, action: str) -> dict[str, Any]:
+        player_press = None
+        player_status = None
+        if self.ytmusic is not None:
+            from skills.ytmusic_controls import player_status as read_player_status
+            from skills.ytmusic_controls import press_player
+
+            player_press = press_player
+            player_status = read_player_status
+        result = apply_control(
+            action,
+            player_press=player_press,
+            player_status=player_status,
+        )
+        if action in {"resume", "next", "previous"} and result.get("ok") and self.ytmusic is not None:
+            from skills.ad_watch import start_watching
+
+            start_watching(self.config)
+        return result

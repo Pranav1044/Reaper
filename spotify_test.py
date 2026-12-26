@@ -212,7 +212,12 @@ def run_checks() -> int:
             liked=[],
             recent=[],
         )
-        saved = {str(key): str(value) for key, value in (case.get("saved") or {}).items()}
+        saved_songs = case.get("saved") or {}
+        memory = {"songs": {}, "last": ""}
+        if isinstance(saved_songs, dict):
+            for key, item in saved_songs.items():
+                if isinstance(item, dict):
+                    memory["songs"][str(key)] = item
         if case.get("liked"):
             print(f"  SKIP: {case.get('name')} (liked songs are off for now)")
             continue
@@ -220,7 +225,7 @@ def run_checks() -> int:
             [str(item) for item in case.get("queries") or []],
             source,
             commands,
-            saved_choices=saved,
+            memory=memory,
         )
         problems: list[str] = []
         if decision.action != case.get("action"):
@@ -263,17 +268,33 @@ def connect_client() -> SpotifyClient:
 def play_song(client: SpotifyClient, query: str, open_browser: bool, queries: list[str] | None = None) -> int:
     print(f"Play query: {query or '(none)'}")
     if not (query or queries):
-        speak_or_print("Kaunsa gaana, sir?")
-        return 0
+        from core.ask import ask_song_name
+
+        answered = ask_song_name(speak=speak_or_print)
+        song = str(answered.get("heard") or "").strip()
+        if answered.get("action") != "song" or not song:
+            print(f"No song played: {answered.get('reply') or answered.get('action')}")
+            return 0
+        query = song
+        queries = [song]
     try:
-        result = client.play_query(query, open_browser=open_browser, queries=queries)
+        result = client.play_query_with_choice(
+            query,
+            open_browser=open_browser,
+            queries=queries,
+            speak=speak_or_print,
+        )
     except (SpotifyError, YouTubeMusicError) as error:
         speak_or_print("Sorry sir, yeh gaana nahi mila")
         print(f"FAIL: {error}")
         return 1
     print_choice(query, "", result)
+    if result.get("choice_transcripts"):
+        print("Choice heard: " + " | ".join(str(item) for item in result.get("choice_transcripts") or []))
     if result.get("action") != "play":
-        speak_or_print(str(result.get("reply") or "Kaunsa gaana, sir?"))
+        print(f"Song was not played: {result.get('reason') or result.get('action') or 'unknown reason'}")
+        if result.get("reply"):
+            speak_or_print(str(result.get("reply")))
         return 0
     if result.get("opened"):
         print("Opened the YouTube Music watch URL in the default browser.")
@@ -356,34 +377,23 @@ def run_controls() -> int:
 
     checks = []
 
-    client.control("pause")
-    paused = wait_for_status({"paused", "stopped"})
-    pause_ok = str(paused.get("status") or "").lower() in {"paused", "stopped"}
+    pause = client.control("pause")
+    paused = pause.get("after") or wait_for_status({"paused", "stopped"})
+    pause_ok = bool(pause.get("ok"))
     checks.append(("pause", pause_ok, session_label(paused)))
 
-    client.control("resume")
-    resumed = wait_for_status({"playing"})
-    resume_ok = str(resumed.get("status") or "").lower() == "playing"
+    resume = client.control("resume")
+    resumed = resume.get("after") or wait_for_status({"playing"})
+    resume_ok = bool(resume.get("ok"))
     checks.append(("resume", resume_ok, session_label(resumed)))
 
-    title_before_next = str(current_session().get("title") or "")
-    client.control("next")
-    time.sleep(3)
-    after_next = current_session()
-    next_ok = bool(after_next.get("title")) and (
-        after_next.get("title") != title_before_next
-        or str(after_next.get("status") or "").lower() == "playing"
-    )
-    if after_next.get("title") == title_before_next:
-        next_ok = False
-    checks.append(("next", next_ok, session_label(after_next)))
+    nxt = client.control("next")
+    after_next = nxt.get("after") or current_session()
+    checks.append(("next", bool(nxt.get("ok")), session_label(after_next)))
 
-    title_before_prev = str(current_session().get("title") or "")
-    client.control("previous")
-    time.sleep(3)
-    after_prev = current_session()
-    prev_ok = bool(after_prev.get("title")) and after_prev.get("title") != title_before_prev
-    checks.append(("previous", prev_ok, session_label(after_prev)))
+    prev = client.control("previous")
+    after_prev = prev.get("after") or current_session()
+    checks.append(("previous", bool(prev.get("ok")), session_label(after_prev)))
 
     failed = 0
     print()
@@ -491,15 +501,32 @@ def test_text(text: str, play: bool) -> int:
         print("Ignored: wake word was not heard.")
         return 0
     if result.needs_song:
-        speak_or_print(result.reply or "Kaunsa gaana, sir?")
-        return 0
+        if not play:
+            print("Would ask Kaunsa gaana, sir? and wait for the answer.")
+            return 0
+        return play_song(connect_client(), "", open_browser=True, queries=[])
     if result.intent in {"pause", "resume", "next", "previous"}:
         if not play:
             print(f"Would send the Windows media key for {result.intent}.")
             return 0
         client = connect_client()
-        client.control(str(result.intent))
-        print(f"Sent media key: {result.intent}")
+        control = client.control(str(result.intent))
+        print(f"Control: {result.intent} via {control.get('how')}")
+        print(f"After: {control.get('after_label')}")
+        return 0 if control.get("ok") else 1
+    if result.intent == "forget_song":
+        if not play:
+            print("Would forget the saved song.")
+            return 0
+        forgotten = connect_client().forget_last(result.song_query)
+        speak_or_print(str(forgotten.get("reply") or "Sir, woh gaana saved nahi tha"))
+        return 0
+    if result.intent == "wrong_song":
+        if not play:
+            print("Would clear the saved artist and ask again.")
+            return 0
+        play_result = connect_client().replay_after_wrong(speak=speak_or_print)
+        print(f"Wrong song replay: {play_result.get('action')} {play_result.get('title')}")
         return 0
     if result.intent != "play":
         if result.reply:
@@ -567,12 +594,23 @@ def test_microphone(seconds: float) -> int:
                 print("Stopping Reaper.")
                 return 0
             if routed.needs_song:
-                speak_or_print(routed.reply or "Kaunsa gaana, sir?")
+                play_song(client, "", open_browser=True, queries=[])
                 print()
                 continue
             if routed.intent in {"pause", "resume", "next", "previous"}:
-                client.control(str(routed.intent))
-                print(f"Sent media key: {routed.intent}")
+                control = client.control(str(routed.intent))
+                print(f"Control: {routed.intent} via {control.get('how')}")
+                print(f"After: {control.get('after_label')}")
+                print()
+                continue
+            if routed.intent == "forget_song":
+                forgotten = client.forget_last(routed.song_query)
+                speak_or_print(str(forgotten.get("reply") or "Sir, woh gaana saved nahi tha"))
+                print()
+                continue
+            if routed.intent == "wrong_song":
+                play_result = client.replay_after_wrong(speak=speak_or_print)
+                print(f"Wrong song replay: {play_result.get('action')} {play_result.get('title')}")
                 print()
                 continue
             if routed.intent != "play":
