@@ -1,4 +1,4 @@
-"""Step 6 Spotify desktop search-and-play test."""
+"""Step 6 play test: YouTube by default, Spotify Web API only if config turns it on."""
 
 from __future__ import annotations
 
@@ -10,40 +10,27 @@ from typing import Any
 
 from core.config import ensure_local_config
 from core.intent import load_commands, log_route, play_song_queries, route_alternatives, route_text
-from core.song_match import SongDecision, Track, choose_song, interpret_answer
+from core.song_match import Track, choose_song
 from core.speech_to_text import LANGUAGES, transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
 from skills.spotify import SpotifyClient, SpotifyError, use_web_api
-from skills.spotify_desktop import (
-    SEARCH_OPENED_REPLY,
-    title_looks_playing,
-    title_matches_song,
-)
+from skills.youtube import YouTubeError, YouTubeVideo, choose_video, score_video
 
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "spotify_test.wav"
-ANSWER_PATH = Path(__file__).resolve().parent / "recordings" / "spotify_answer.wav"
 CASES_PATH = Path(__file__).resolve().parent / "spotify_cases.json"
 DEFAULT_SECONDS = 6
-ANSWER_SECONDS = 5
 EXPERIMENT_SONGS = (
-    "Tum Hi Ho",
-    "Kesariya",
-    "Blinding Lights",
-    "Shape of You",
-    "Believer",
+    ("Tum Hi Ho", "Arijit Singh"),
+    ("Kesariya", "Arijit Singh"),
+    ("Blinding Lights", "The Weeknd"),
+    ("Shape of You", "Ed Sheeran"),
+    ("Believer", "Imagine Dragons"),
 )
 TEST_PHRASES = (
     "Reaper play song Liggi",
     "Reaper Liggi gaana chalao",
     "Reaper play song Hope",
     "Reaper Tum Hi Ho by Arijit Singh gaana chalao",
-)
-TITLE_CASES = (
-    ("Spotify Free", "Tum Hi Ho", False),
-    ("Spotify", "Kesariya", False),
-    ("Arijit Singh - Tum Hi Ho", "Tum Hi Ho", True),
-    ("The Weeknd - Blinding Lights", "Blinding Lights", True),
-    ("Advertisement", "Believer", False),
 )
 
 
@@ -109,43 +96,12 @@ def speak_or_print(text: str) -> None:
         print(f"Voice reply skipped ({error}).")
 
 
-def hear_answer(seconds: float) -> list[str]:
-    print("Listening for your answer...")
-    pcm = record_seconds(seconds)
-    boosted, _gain, _original_peak, _boosted_peak = amplify_pcm(pcm)
-    save_wav(ANSWER_PATH, boosted)
-    results = transcribe_wav(ANSWER_PATH)
-    heard: list[str] = []
-    for language in LANGUAGES:
-        for item in results.get(language) or []:
-            text = str(item.get("transcript") or "").strip()
-            if text and text not in heard:
-                heard.append(text)
-                print(f"  {language}: {text}")
-    return heard
-
-
-def report_play(result: dict[str, Any], song: str) -> int:
-    title = str(result.get("title") or "")
-    print(f"Spotify window title: {title or '(none)'}")
-    if result.get("confirmed"):
-        print(f"CONFIRMED: {song} started. Title: {title}")
-        speak_or_print("Ho gaya sir!")
-        return 0
-    print("NOT CONFIRMED: playback did not start, or the title did not change.")
-    speak_or_print(str(result.get("reply") or SEARCH_OPENED_REPLY))
-    return 1
-
-
-def play_query(client: SpotifyClient, query: str) -> int:
-    print(f"Opening Spotify search for: {query}")
-    try:
-        result = client.play_query(query)
-    except SpotifyError as error:
-        print(f"FAIL: {error}")
-        speak_or_print(SEARCH_OPENED_REPLY)
-        return 1
-    return report_play(result, query)
+def print_video(song: str, artist: str, result: dict[str, Any]) -> None:
+    label = song if not artist else f"{song} by {artist}"
+    print(f"Song: {label}")
+    print(f"Chosen video: {result.get('title')}")
+    print(f"Channel: {result.get('channel')}")
+    print(f"Watch URL: {result.get('url')}")
 
 
 def run_checks() -> int:
@@ -190,84 +146,81 @@ def run_checks() -> int:
             for problem in problems:
                 print(f"    {problem}")
 
-    print("Checking window-title confirmation...")
-    for title, song, expected in TITLE_CASES:
-        matched = title_matches_song(title, song)
-        playing = title_looks_playing(title)
-        ok = matched is expected
-        if expected is False and title.lower() in {"spotify", "spotify free"}:
-            ok = ok and not playing
-        status = "PASS" if ok else "FAIL"
-        print(f"  {status}: title {title!r} song {song!r} -> {matched}")
-        if not ok:
-            failed += 1
+    print("Checking YouTube video scoring...")
+    official = YouTubeVideo("aaa", "Tum Hi Ho | Arijit Singh | Official Video", "T-Series")
+    lyrics = YouTubeVideo("bbb", "Tum Hi Ho Lyrics | Arijit Singh", "Lyrics World")
+    official.score = score_video(official, "tum hi ho", "arijit singh", 1)
+    lyrics.score = score_video(lyrics, "tum hi ho", "arijit singh", 0)
+    if official.score > lyrics.score:
+        print("  PASS: official song video ranks above a lyrics video")
+    else:
+        failed += 1
+        print(f"  FAIL: official {official.score:.2f} <= lyrics {lyrics.score:.2f}")
 
     if failed:
-        print(f"FAIL: {failed} Spotify check(s) failed.")
+        print(f"FAIL: {failed} check(s) failed.")
         return 1
-    print("PASS: every automated Spotify check matched.")
+    print("PASS: every automated check matched.")
     return 0
 
 
-def connect_client() -> SpotifyClient | None:
+def connect_client() -> SpotifyClient:
     settings = ensure_local_config()
     client = SpotifyClient(settings)
     if use_web_api(settings):
         print("Spotify Web API is on in config.json.")
-        try:
-            client.connect()
-        except Exception as error:
-            print(f"FAIL: {error}")
-            return None
-        return client
-    print("Spotify Web API is off. Using the desktop app, search URI, and window title.")
-    try:
         client.connect()
-    except SpotifyError as error:
-        print(f"FAIL: {error}")
-        return None
-    print("Spotify desktop app is open.")
+    else:
+        print("Spotify Web API is off. Play opens a YouTube watch URL in the default browser.")
+        print("No Spotify or Google password is requested or stored.")
     return client
 
 
-def run_experiment() -> int:
-    if sys.platform != "win32":
-        print("This Spotify experiment is for Windows.")
+def play_song(client: SpotifyClient, query: str, open_browser: bool) -> int:
+    print(f"Play query: {query}")
+    try:
+        result = client.play_query(query, open_browser=open_browser)
+    except (SpotifyError, YouTubeError) as error:
+        speak_or_print("Sorry sir, yeh gaana nahi mila")
+        print(f"FAIL: {error}")
         return 1
-    client = connect_client()
-    if client is None:
-        return 1
+    print_video(query, "", result)
+    if result.get("opened"):
+        print("Opened the watch URL in the default browser.")
+    return 0
 
-    print("Step 6 experiment: play 5 songs through the Spotify desktop app.")
-    print("A song counts as played only if the Spotify window title confirms it.")
-    played = 0
-    results: list[tuple[str, bool, str]] = []
-    for index, song in enumerate(EXPERIMENT_SONGS, start=1):
+
+def run_experiment(open_browser: bool) -> int:
+    client = connect_client()
+    print("Step 6 experiment: choose a YouTube video for the same 5 songs.")
+    chosen = 0
+    rows: list[tuple[str, str, dict[str, Any] | None, str]] = []
+    for index, (song, artist) in enumerate(EXPERIMENT_SONGS, start=1):
+        query = f"{song} by {artist}"
         print()
-        print(f"{index}/5 {song}")
+        print(f"{index}/5 {query}")
         try:
-            outcome = client.play_query(song)
-        except SpotifyError as error:
+            result = client.play_query(query, open_browser=open_browser)
+        except (SpotifyError, YouTubeError) as error:
             print(f"  FAIL: {error}")
-            results.append((song, False, ""))
+            rows.append((song, artist, None, str(error)))
             continue
-        title = str(outcome.get("title") or "")
-        confirmed = bool(outcome.get("confirmed"))
-        print(f"  title: {title or '(none)'}")
-        print(f"  played: {'yes' if confirmed else 'no'}")
-        if confirmed:
-            played += 1
-        else:
-            print(f"  reply: {SEARCH_OPENED_REPLY}")
-        results.append((song, confirmed, title))
+        print_video(song, artist, result)
+        chosen += 1
+        rows.append((song, artist, result, ""))
 
     print()
     print("Experiment results:")
-    for song, confirmed, title in results:
-        mark = "PLAYED" if confirmed else "NOT PLAYED"
-        print(f"  {mark}: {song} | title={title or '(none)'}")
-    print(f"Played correctly: {played}/5")
-    return 0 if played == 5 else 1
+    for song, artist, result, error in rows:
+        if result is None:
+            print(f"  NONE: {song} by {artist} | {error}")
+            continue
+        print(f"  CHOSEN: {song} by {artist}")
+        print(f"    video: {result.get('title')}")
+        print(f"    channel: {result.get('channel')}")
+        print(f"    url: {result.get('url')}")
+    print(f"Videos chosen: {chosen}/5")
+    return 0 if chosen == 5 else 1
 
 
 def test_text(text: str, play: bool) -> int:
@@ -284,30 +237,27 @@ def test_text(text: str, play: bool) -> int:
             print(f"Would send the Windows media key for {result.intent}.")
             return 0
         client = connect_client()
-        if client is None:
-            return 1
-        client.control(result.intent)
+        client.control(str(result.intent))
         print(f"Sent media key: {result.intent}")
-        print(f"Spotify window title: {client.currently_playing_name() or '(idle or unknown)'}")
         return 0
     if result.intent != "play":
         if result.reply:
             print(f"Reply: {result.reply}")
         return 0
-    queries = play_song_queries(result, commands)
-    query = best_query(queries)
+    query = best_query(play_song_queries(result, commands))
     print(f"Song query: {query or '(none)'}")
     if not play:
+        video = choose_video(query)
+        print(f"Chosen video: {video.title}")
+        print(f"Channel: {video.channel}")
+        print(f"Watch URL: {video.watch_url}")
         return 0
-    client = connect_client()
-    if client is None:
-        return 1
-    return play_query(client, query)
+    return play_song(connect_client(), query, open_browser=True)
 
 
-def test_microphone(seconds: float, confirm_seconds: float) -> int:
+def test_microphone(seconds: float) -> int:
     if sys.platform != "win32":
-        print("This Spotify test is for Windows.")
+        print("This play test is for Windows.")
         return 1
     inputs, _outputs = list_devices()
     if inputs < 1:
@@ -315,16 +265,11 @@ def test_microphone(seconds: float, confirm_seconds: float) -> int:
         return 1
 
     client = connect_client()
-    if client is None:
-        return 1
-
-    print("Reaper Step 6: Spotify desktop search and play")
-    print("Open the Spotify desktop app and sign in. Premium is not required.")
+    print("Reaper Step 6: play a song on YouTube")
     print("Speak one command after the prompt. Try:")
     for phrase in TEST_PHRASES:
         print(f"  {phrase}")
     print("Pause, resume, next, and previous use Windows media keys.")
-    print("Reaper says a song started only after the Spotify window title confirms it.")
     print("Press Ctrl+C to stop.")
     print()
 
@@ -360,7 +305,6 @@ def test_microphone(seconds: float, confirm_seconds: float) -> int:
             if routed.intent in {"pause", "resume", "next", "previous"}:
                 client.control(str(routed.intent))
                 print(f"Sent media key: {routed.intent}")
-                print(f"Spotify window title: {client.currently_playing_name() or '(idle or unknown)'}")
                 print()
                 continue
             if routed.intent != "play":
@@ -368,34 +312,29 @@ def test_microphone(seconds: float, confirm_seconds: float) -> int:
                 print()
                 continue
             query = best_query(play_song_queries(routed, commands))
-            play_query(client, query)
+            play_song(client, query, open_browser=True)
             print()
     except KeyboardInterrupt:
         print()
-        print("Stopped. PASS if the requested song played in the Spotify desktop app.")
+        print("Stopped.")
         return 0
-    except (RuntimeError, SpotifyError) as error:
+    except (RuntimeError, SpotifyError, YouTubeError) as error:
         print(f"FAIL: {error}")
         return 1
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Test Spotify desktop search and play.")
-    parser.add_argument("--check", action="store_true", help="Run the automated matching cases.")
-    parser.add_argument("--experiment", action="store_true", help="Play 5 test songs and count title confirmations.")
-    parser.add_argument("--text", help="Route one typed phrase. Add --play to use Spotify.")
-    parser.add_argument("--play", action="store_true", help="With --text, search or send a media key.")
+    parser = argparse.ArgumentParser(description="Test song play on YouTube.")
+    parser.add_argument("--check", action="store_true", help="Run the automated checks.")
+    parser.add_argument("--experiment", action="store_true", help="Choose videos for the same 5 songs.")
+    parser.add_argument("--no-open", action="store_true", help="With --experiment, do not open the browser.")
+    parser.add_argument("--text", help="Route one typed phrase. Add --play to open YouTube.")
+    parser.add_argument("--play", action="store_true", help="With --text, play the song or send a media key.")
     parser.add_argument(
         "--seconds",
         type=float,
         default=DEFAULT_SECONDS,
         help=f"How long to record, in seconds (default: {DEFAULT_SECONDS}).",
-    )
-    parser.add_argument(
-        "--answer-seconds",
-        type=float,
-        default=ANSWER_SECONDS,
-        help=f"How long to listen for haan or nahi (default: {ANSWER_SECONDS}).",
     )
     return parser.parse_args()
 
@@ -405,17 +344,17 @@ def main() -> int:
     if args.check:
         return run_checks()
     if args.experiment:
-        return run_experiment()
+        return run_experiment(open_browser=not args.no_open)
     if args.text:
         return test_text(args.text, play=args.play)
-    if args.seconds <= 0 or args.answer_seconds <= 0:
+    if args.seconds <= 0:
         print("Recording length must be greater than 0 seconds.")
         return 1
     check_status = run_checks()
     if check_status != 0:
         return check_status
     print()
-    return test_microphone(args.seconds, args.answer_seconds)
+    return test_microphone(args.seconds)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,8 @@
-"""Play songs through the Spotify desktop app, without the Web API."""
+"""Unused Spotify desktop UI automation.
+
+Step 6 no longer starts songs through the Spotify window. Play uses YouTube
+unless `spotify_use_web_api` is true. This module is kept only as old notes.
+"""
 
 from __future__ import annotations
 

@@ -66,7 +66,7 @@ This step needs internet for speech recognition. The command phrases, fillers, w
 
 A pass is English and Hinglish phrases reaching the same action. Next, previous, pause, and resume win over play. A play command with no song asks `Kaunsa gaana, sir?`. A command with no wake word is ignored.
 
-## Step 6: Spotify search and play
+## Step 6: play a song on YouTube
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
@@ -76,11 +76,11 @@ python spotify_test.py --check
 python spotify_test.py
 ```
 
-Sign in to the Spotify desktop app first. Premium is not required. `spotify_use_web_api` stays `false` in `config.json` unless you turn the Web API back on later.
+`spotify_use_web_api` stays `false` in `config.json` unless you turn the Spotify Web API on later. Play does not need a Spotify or Google password.
 
-`python spotify_test.py --check` runs the automated checks and does not need Spotify keys. `python spotify_test.py --experiment` tries 5 songs and prints how many the window title confirmed. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper, such as `Reaper play song Liggi` or `Reaper Liggi gaana chalao`. Reaper opens Spotify search and tries to start the first song. It says the song started only if the window title confirms it. If it cannot start, it says `Sir, search khol diya hai, aap play daba do`. Pause, resume, next, and previous use Windows media keys. Press Ctrl+C to stop.
+`python spotify_test.py --check` runs the automated checks. `python spotify_test.py --experiment` finds a YouTube video for 5 songs, prints the chosen title, channel, and watch URL, and opens each URL in the default browser. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper, such as `Reaper play song Liggi` or `Reaper Liggi gaana chalao`. Reaper opens the matching YouTube watch URL. Pause, resume, next, and previous use Windows media keys. Press Ctrl+C to stop.
 
-A pass is the requested song playing in the Spotify desktop app, confirmed by the window title.
+A pass is the requested song opening on YouTube in the default browser.
 
 
 

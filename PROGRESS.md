@@ -13,11 +13,11 @@ Do not put API keys, Spotify secrets, or other credentials in this file.
 | 3 | Speech to text | Passed |
 | 4 | Voice replies | Passed |
 | 5 | Intent routing | Passed |
-| 6 | Spotify search and play | In progress |
+| 6 | Song play | In progress, YouTube watch URL |
 | 7 | Playback controls | In progress, media keys only |
 | 8 | Silent auto-start | Not started |
 
-Current step: **6 in progress**. Pranav does not have Spotify Premium, so the Web API is off. Wait for Pranav to confirm the desktop play test before treating Step 6 as passed.
+Current step: **6 in progress**. Play song opens a matching YouTube watch URL in the default browser. Spotify UI automation is stopped. The Web API stays off until Premium. Wait for Pranav to confirm the YouTube play test before treating Step 6 as passed.
 
 Repository: https://github.com/Pranav1044/Reaper
 
@@ -102,9 +102,9 @@ python spotify_test.py --check
 python spotify_test.py
 ```
 
-`--check` runs the automated matching and window-title cases. It does not need Spotify keys. `python spotify_test.py --experiment` opens Spotify search for 5 songs and counts a song as played only when the window title confirms it. The microphone test needs the Spotify desktop app signed in. Premium is not required. Press Enter, then say one play command that starts with Reaper.
+`--check` runs the automated matching and YouTube scoring cases. It does not need Spotify keys, a Spotify login, or a Google login. `python spotify_test.py --experiment` finds a YouTube video for the same 5 songs and opens each watch URL in the default browser. The test prints the chosen title, channel, and URL. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper.
 
-Pass: the requested song plays in the desktop app, and Reaper says it started only after the window title confirms it.
+Pass: the requested song opens on YouTube in the default browser, on the matching watch URL.
 
 ## Known problems
 
@@ -113,7 +113,8 @@ Pass: the requested song plays in the desktop app, and Reaper says it started on
 - Gemini TTS can hang or take longer than 2 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
 - The PRD diagram image is referenced by `docs/PRD.md` and is not in this repository.
 - Spotify Premium is still an open question. The Web API play plan needs Premium.
-- On 26 Dec 2026 the 5-song desktop experiment on this Cloud Agent VM played **0/5** songs. Spotify was not signed in, the window title stayed `Spotify`, and Reaper did not claim playback. The laptop test still needs a signed-in Spotify desktop app.
+- On 26 Dec 2026 the 5-song Spotify desktop experiment played **0/5**. It resumed the previous song instead of the search result.
+- YouTube autoplay in the default browser depends on that browser's autoplay setting. The test opens the watch URL.
 
 ## Decisions
 
@@ -179,14 +180,19 @@ Pass: the requested song plays in the desktop app, and Reaper says it started on
 
 - Pranav does not have Spotify Premium, so the Web API is off for now.
 - The Web API client stays in `skills/spotify_api.py`. Turn it on later with `"spotify_use_web_api": true` in `config.json`.
-- Play song opens the Spotify desktop app search with `spotify:search:...`, then tries to start the first song result with UI automation. No new library was added. This uses `comtypes` and `pywin32`, which were already in the project.
-- Reaper never says a song is playing unless the Spotify window title confirms it.
-- If playback cannot be confirmed, the reply is `Sir, search khol diya hai, aap play daba do`.
+- Spotify UI automation is stopped. Play song no longer opens Spotify search or clicks the desktop app.
+- Play song finds the best matching YouTube video for the song and artist, then opens `https://www.youtube.com/watch?v=...` in the default browser. No new library was added. Search uses YouTube's public web search, and the watch URL is confirmed with YouTube oEmbed.
 - Pause, resume, next, and previous use Windows media keys.
-- Remove `Reaper` and the command words, then use the song query from the speech alternatives. The longest play query is used for desktop search.
+- Reaper never asks for or stores a Spotify or Google password.
+- Remove `Reaper` and the command words, then use the song query from the speech alternatives. The longest play query is used for YouTube search.
 - A song request may name the artist.
 - Automated matching cases live in `spotify_cases.json`.
-- The 26 Dec 2026 Cloud Agent experiment played 0/5 songs because Spotify was not signed in on that VM.
+- The 26 Dec 2026 YouTube experiment chose **5/5** videos and opened them in Edge:
+  - Tum Hi Ho by Arijit Singh: `Aashiqui 2: Tum Hi Ho 8K Full Song | Aditya Roy Kapur | Shraddha Kapoor | Arijit Singh | Mithoon` (T-Series) `https://www.youtube.com/watch?v=81qmmlsIE3k`
+  - Kesariya by Arijit Singh: `Kesariya - Brahmāstra | Ranbir Kapoor, Alia Bhatt | Pritam | Arijit Singh | Amitabh Bhattacharya| 4K` (Sony Music India) `https://www.youtube.com/watch?v=BddP6PYo2gs`
+  - Blinding Lights by The Weeknd: `The Weeknd - Blinding Lights (Official Video)` (TheWeekndVEVO) `https://www.youtube.com/watch?v=4NRXx6U8ABQ`
+  - Shape of You by Ed Sheeran: `Ed Sheeran - Shape of You (Official Music Video)` (Ed Sheeran) `https://www.youtube.com/watch?v=JGwWNGJdvx8`
+  - Believer by Imagine Dragons: `Imagine Dragons - Believer (Official Music Video)` (ImagineDragonsVEVO) `https://www.youtube.com/watch?v=7wtfhZwyrcc`
 
 ### Future ideas
 
