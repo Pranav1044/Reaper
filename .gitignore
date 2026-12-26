@@ -30,6 +30,10 @@ recordings/
 # Offline Vosk models, downloaded on first Step 2 run
 models/
 
+# Cached voice replies
+cache/
+*.mp3
+
 # OS
 Thumbs.db
 Desktop.ini

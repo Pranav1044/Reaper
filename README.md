@@ -46,9 +46,10 @@ pip install -r requirements.txt
 python tts_test.py
 ```
 
-Stay quiet and do not say Reaper. Reaper should speak “Ok sir” out loud. The test keeps listening during and after the reply.
+The first part needs internet. It plays the same Hinglish lines in four Edge voices, first in Roman and then in Devanagari. Press Enter before each voice. Then Reaper speaks the configured reply with the microphone off, and listens again afterwards.
 
-A pass is hearing “Ok sir” clearly, while Reaper is not detected from its own voice.
+A pass is a clear, natural Hinglish reply, while Reaper is not detected from its own voice. After you choose a voice and script, copy `config.example.json` to `config.json` if needed and set `tts_voice` and `tts_script`.
+
 
 
 

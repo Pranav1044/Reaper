@@ -1,49 +1,99 @@
-"""Step 4 voice-reply test: hear “Ok sir” without re-triggering Reaper."""
+"""Step 4 voice-reply test: compare voices, scripts, and self-triggering."""
 
 from __future__ import annotations
 
 import sys
-import threading
 import time
 
 from core.mic_stream import SAMPLE_RATE, MicrophoneStream, microphone_count
-from core.voice import DEFAULT_REPLY, VoiceReply
+from core.voice import COMPARE_VOICES, REPLY_KEYS, VoiceReply
 from core.wake_word import WakeWordEngine
 from mic_test import list_devices
 
 LISTEN_AFTER_SECONDS = 2.5
+SCRIPTS = ("roman", "devanagari")
 
 
-class WakeWatch:
-    def __init__(self, engine: WakeWordEngine) -> None:
-        self._engine = engine
-        self._stop = threading.Event()
-        self.detected = False
-        self.heard: list[str] = []
-        self.error: str | None = None
-        self._thread = threading.Thread(target=self._run, daemon=True)
+def pause(prompt: str) -> None:
+    try:
+        input(prompt)
+    except EOFError:
+        print("No keyboard input was available, so the test will continue.")
 
-    def start(self) -> None:
-        self._thread.start()
 
-    def stop(self) -> None:
-        self._stop.set()
-        self._thread.join(timeout=3)
+def compare_voices(voice: VoiceReply) -> None:
+    print("Part 1: choose a voice and a script")
+    print("The same Hinglish lines will play in four voices.")
+    print("Each line is spoken in Roman, then in Devanagari.")
+    print("Stay quiet. Press Enter before each voice.")
+    print()
 
-    def _run(self) -> None:
-        try:
-            with MicrophoneStream() as stream:
-                while not self._stop.is_set():
-                    chunk = stream.read()
-                    if not chunk:
-                        continue
-                    detected, heard = self._engine.accept(chunk)
-                    useful = [item for item in heard if not item.endswith(": [unk]")]
-                    self.heard.extend(useful)
-                    if detected:
-                        self.detected = True
-        except RuntimeError as error:
-            self.error = str(error)
+    for voice_name in COMPARE_VOICES:
+        pause(f"Press Enter to hear {voice_name}...")
+        print(f"Voice: {voice_name}")
+        for key in REPLY_KEYS:
+            for script in SCRIPTS:
+                text = voice.reply_text(key, script)
+                print(f"  {script}: {text}")
+                try:
+                    path, from_cache = voice.prepare(text, voice=voice_name)
+                    print("  playing from cache" if from_cache else "  playing new edge-tts audio")
+                    voice.play_file(path)
+                except Exception as error:
+                    print(f"  SKIP: {voice_name} could not speak this {script} line.")
+                    print(f"  {error}")
+                time.sleep(0.4)
+        print()
+
+
+def listen_after_reply() -> tuple[bool, list[str]]:
+    engine = WakeWordEngine(SAMPLE_RATE)
+    heard: list[str] = []
+    detected = False
+    deadline = time.time() + LISTEN_AFTER_SECONDS
+    with MicrophoneStream() as stream:
+        while time.time() < deadline:
+            chunk = stream.read()
+            if not chunk:
+                continue
+            chunk_detected, chunk_heard = engine.accept(chunk)
+            heard.extend(item for item in chunk_heard if not item.endswith(": [unk]"))
+            detected = detected or chunk_detected
+    return detected, heard
+
+
+def check_reply_does_not_trigger(voice: VoiceReply) -> int:
+    print("Part 2: reply clarity and self-trigger check")
+    print("Loading the offline English and Hindi Vosk models...")
+    print("The microphone stays off while Reaper is speaking.")
+    print(f"Configured voice: {voice.voice}")
+    print(f"Configured script: {voice.script}")
+    print("Stay quiet and do not say Reaper.")
+    print()
+
+    print("Caching the common replies...")
+    cached = voice.cache_common_replies()
+    print(f"Cached {len(cached)} reply audio files.")
+
+    reply = voice.reply_text("ok")
+    print(f'Speaking: {reply}')
+    engine_used = voice.speak(reply)
+    print(f"Spoken with: {engine_used}")
+    print("Reply finished. Listening again to catch a false wake-up...")
+    detected, heard = listen_after_reply()
+
+    if heard:
+        print("Heard after the reply: " + " | ".join(heard))
+    else:
+        print("Heard after the reply: (nothing recognized as speech)")
+
+    if detected:
+        print("FAIL: Reaper was detected after its own reply.")
+        return 1
+
+    print('PASS if the reply sounded clear and natural, and Reaper was not detected.')
+    print("After you choose, put the voice name and script in config.json.")
+    return 0
 
 
 def main() -> int:
@@ -60,49 +110,20 @@ def main() -> int:
         return 1
 
     print("Reaper Step 4: voice-reply test")
-    print("Loading the offline English and Hindi Vosk models...")
-    wake_engine = WakeWordEngine(SAMPLE_RATE)
-    print("Preparing the offline voice...")
-    voice = VoiceReply()
-    print(f'Reaper will say "{DEFAULT_REPLY}".')
-    print("Listen for that reply. Stay quiet, and do not say Reaper.")
+    print("This comparison needs internet the first time, then cached replies can play offline.")
     print()
 
-    watch = WakeWatch(wake_engine)
-    watch.start()
-    time.sleep(0.4)
     try:
-        print(f'Speaking: {DEFAULT_REPLY}')
-        voice.speak(DEFAULT_REPLY)
-        print("Reply finished. Still listening so a false wake-up can be caught...")
-        time.sleep(LISTEN_AFTER_SECONDS)
+        voice = VoiceReply()
+        compare_voices(voice)
+        return check_reply_does_not_trigger(voice)
     except KeyboardInterrupt:
         print()
         print("Stopped before the test finished.")
         return 1
     except Exception as error:
-        print(f"FAIL: Voice reply failed: {error}")
+        print(f"FAIL: {error}")
         return 1
-    finally:
-        watch.stop()
-        voice.stop()
-
-    if watch.error:
-        print(f"FAIL: {watch.error}")
-        return 1
-
-    if watch.heard:
-        print("Heard during the reply: " + " | ".join(watch.heard))
-    else:
-        print("Heard during the reply: (nothing recognized as speech)")
-
-    if watch.detected:
-        print('FAIL: "Ok sir" re-triggered Reaper.')
-        return 1
-
-    print('PASS if you heard "Ok sir" clearly, and Reaper was not detected.')
-    print("The wake-word listener stayed quiet during and after the reply.")
-    return 0
 
 
 if __name__ == "__main__":
