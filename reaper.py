@@ -99,7 +99,7 @@ def best_query(queries: list[str]) -> str:
 def wake_settings(config: dict[str, Any]) -> dict[str, float]:
     return {
         "min_confidence": float(config.get("wake_min_confidence") or 0.8),
-        "min_speech_ms": float(config.get("wake_min_speech_ms") or 350),
+        "min_speech_ms": float(config.get("wake_min_speech_ms") or 80),
         "min_peak": float(config.get("wake_min_peak") or 900),
     }
 

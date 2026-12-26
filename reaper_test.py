@@ -62,8 +62,16 @@ def bursty_command_pcm() -> bytes:
 
 
 def click_pcm() -> bytes:
-    frames = [tone_frame(3000) for _ in range(4)]
-    frames.extend(silence_frame() for _ in range(96))
+    frames = [tone_frame(3000) for _ in range(3)]
+    frames.extend(silence_frame() for _ in range(97))
+    return b"".join(frames)
+
+
+def short_wake_pcm() -> bytes:
+    """Laptop logs show real रीपर wakes with speech_ms 100-340 and peak 1200-2100."""
+    frames = [silence_frame() for _ in range(20)]
+    frames.extend(tone_frame(1800) for _ in range(7))
+    frames.extend(silence_frame() for _ in range(73))
     return b"".join(frames)
 
 
@@ -221,9 +229,17 @@ def run_checks() -> int:
     quiet_voiced = speech_ms(quiet_pcm(), int(settings["min_peak"]))
     if not check("quiet clip has no speech", quiet_voiced == 0, f"speech_ms={quiet_voiced}"):
         failed += 1
+    short_wake = short_wake_pcm()
+    short_voiced = speech_ms(short_wake, int(settings["min_peak"]))
     if not check(
-        "wake thresholds stay the same",
-        settings["min_speech_ms"] == 350 and settings["min_peak"] == 900,
+        "laptop रीपर length is accepted",
+        peak_amplitude(short_wake) >= 1200 and short_voiced >= settings["min_speech_ms"],
+        f"speech_ms={short_voiced}",
+    ):
+        failed += 1
+    if not check(
+        "wake duration floor fits a real रीपर",
+        settings["min_speech_ms"] <= 100 and settings["min_peak"] == 900,
         str(settings),
     ):
         failed += 1

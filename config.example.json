@@ -44,6 +44,6 @@
   "spotify_cache": ".spotify_cache",
   "log_file": "logs/reaper.log",
   "wake_min_confidence": 0.8,
-  "wake_min_speech_ms": 350,
+  "wake_min_speech_ms": 80,
   "wake_min_peak": 900
 }

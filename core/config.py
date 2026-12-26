@@ -74,6 +74,9 @@ def ensure_local_config() -> dict[str, Any]:
     if float(current.get("tts_live_timeout_seconds") or 0) < 5:
         current["tts_live_timeout_seconds"] = 5
         changed = True
+    if float(current.get("wake_min_speech_ms") or 0) >= 350:
+        current["wake_min_speech_ms"] = example.get("wake_min_speech_ms", 80)
+        changed = True
     replies = current.get("replies")
     example_replies = example.get("replies")
     if isinstance(replies, dict) and isinstance(example_replies, dict):
