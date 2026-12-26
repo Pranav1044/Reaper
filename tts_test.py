@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import shutil
 import sys
 import time
 
-from core.config import CONFIG_PATH, EXAMPLE_PATH
+from core.config import CONFIG_PATH, ensure_local_config, save_config
 from core.mic_stream import SAMPLE_RATE, MicrophoneStream, microphone_count
 from core.voice import COMPARE_STYLES, COMPARE_VOICES, REPLY_KEYS, VoiceReply
 from core.wake_word import WakeWordEngine
@@ -23,22 +22,29 @@ def pause(prompt: str) -> None:
         print("No keyboard input was available, so the test will continue.")
 
 
-def ensure_config_file() -> None:
-    if CONFIG_PATH.exists():
-        return
-    shutil.copyfile(EXAMPLE_PATH, CONFIG_PATH)
-    print(f"Created {CONFIG_PATH} from the example file.")
-
-
-def require_api_key(voice: VoiceReply) -> bool:
+def require_api_key(voice: VoiceReply) -> VoiceReply | None:
     if voice.has_api_key():
-        return True
-    print("FAIL: Gemini API key is missing.")
-    print(f"Paste the key into this file: {CONFIG_PATH}")
-    print('Put it on the line: "gemini_api_key": "YOUR_KEY_HERE"')
+        return voice
+
+    print("Gemini API key is missing.")
+    print(f"Paste it into this file: {CONFIG_PATH}")
+    print('Use this line: "gemini_api_key": "YOUR_KEY_HERE"')
+    print("Or paste the key here and press Enter.")
     print("Get a key from https://aistudio.google.com/apikey")
     print("config.json is gitignored, so the key stays off GitHub.")
-    return False
+    try:
+        pasted = input("Gemini API key: ").strip()
+    except EOFError:
+        pasted = ""
+    if not pasted:
+        print("FAIL: No Gemini API key was provided.")
+        return None
+
+    settings = ensure_local_config()
+    settings["gemini_api_key"] = pasted
+    save_config(settings)
+    print(f"Saved the key in {CONFIG_PATH}")
+    return VoiceReply(settings)
 
 
 def compare_voices(voice: VoiceReply) -> None:
@@ -135,9 +141,10 @@ def main() -> int:
         return 1
 
     print("Reaper Step 4: Gemini voice-reply test")
-    ensure_config_file()
+    ensure_local_config()
     voice = VoiceReply()
-    if not require_api_key(voice):
+    voice = require_api_key(voice)
+    if voice is None:
         return 1
 
     try:

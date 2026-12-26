@@ -47,7 +47,8 @@ copy config.example.json config.json
 python tts_test.py
 ```
 
-Paste your Gemini API key into `config.json` as `gemini_api_key`. That file is gitignored. Get a key from https://aistudio.google.com/apikey.
+Paste your Gemini API key into `config.json` on the `"gemini_api_key": ""` line, between the quotes. If that line is missing, run `python tts_test.py` once and it will add the line. You can also paste the key when the test asks for it. `config.json` is gitignored. Get a key from https://aistudio.google.com/apikey.
+
 
 The test plays the same short Hinglish replies in 3 Gemini voices and 2 styles. Press Enter before each pair. Common replies are cached as several audio variations. New text such as a song name is generated live, and falls back to edge-tts if Gemini is slow, fails, or hits quota.
 
