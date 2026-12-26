@@ -4,8 +4,6 @@ Windows voice assistant. Phase 1 is built one confirmed step at a time.
 
 ## Step 1: microphone test
 
-Clone the repo, then from the project folder in PowerShell:
-
 ```powershell
 git clone https://github.com/Pranav1044/Reaper.git
 cd Reaper
@@ -14,8 +12,16 @@ python -m venv .venv
 python mic_test.py
 ```
 
-If you already cloned the repo, pull the latest microphone-test fix first, then run `python mic_test.py` again.
+A pass is a spoken sentence played back clearly, at a normal listening level.
 
-Speak one clear sentence when asked. The same sentence should play back through your speakers at a normal listening level.
+## Step 2: wake word
 
-A pass is a recording you can understand, with your words intact and loud enough to hear clearly. Then confirm before Step 2.
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python wake_test.py
+```
+
+The first run downloads the offline English and Hindi Vosk models. Say “Reaper” a few times, then talk normally in English or Hindi without saying Reaper. Press Ctrl+C to stop.
+
+A pass is “Reaper” printed as DETECTED, while ordinary speech is ignored.

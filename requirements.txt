@@ -1,3 +1,1 @@
-# Step 1 uses only the Python standard library.
-# Later Phase 1 packages (vosk, SpeechRecognition, pyttsx3, spotipy, PyAudio)
-# will be added only after you approve them.
+vosk==0.3.45
