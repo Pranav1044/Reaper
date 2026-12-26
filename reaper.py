@@ -66,6 +66,7 @@ KNOWN_INTENTS = {
     "previous",
     "stop",
     "exit",
+    "wake",
     "forget_song",
     "wrong_song",
 }
@@ -77,6 +78,7 @@ REPLY_KEYS = {
 }
 SLEEP_REPLY = "Ji sir, main so rahi hoon"
 WAKE_REPLY = "Ji sir, main sun rahi hoon"
+ALREADY_AWAKE_REPLY = "Ji sir, main pehle se sun rahi hoon"
 
 
 def control_reply(commands: dict[str, Any], action: str, ok: bool) -> str:
@@ -199,7 +201,7 @@ def session_action(
             return "exit"
         if phrase_matches(rest, sleep_phrases, commands):
             return "sleep"
-        if exact_phrase(rest, wake_phrases, commands):
+        if phrase_matches(rest, wake_phrases, commands):
             return "wake"
     return None
 
@@ -451,10 +453,14 @@ class ReaperApp:
             self.log("sleep")
             self.speak(SLEEP_REPLY)
             return True
-        if action == "wake" and self.asleep:
-            self.asleep = False
-            self.log("wake")
-            self.speak(WAKE_REPLY)
+        if action == "wake":
+            if self.asleep:
+                self.asleep = False
+                self.log("wake")
+                self.speak(WAKE_REPLY)
+                return True
+            self.log("already awake")
+            self.speak(ALREADY_AWAKE_REPLY)
             return True
         return False
 
@@ -465,9 +471,16 @@ class ReaperApp:
         )
         texts = list(routed.alternatives) or ([routed.transcript] if routed.transcript else [])
         action = session_action(texts, self.commands, wake_already=True)
+        if not action and routed.intent == "stop":
+            action = "sleep"
+        elif not action and routed.intent in {"exit", "wake"}:
+            action = str(routed.intent)
         if action and self.apply_session(action):
             return
         if self.pending_session and self.apply_session(self.pending_session):
+            return
+        if routed.intent in {"stop", "exit", "wake"}:
+            self.log(f"session command handled intent={routed.intent}")
             return
         if not valid_command(routed):
             self.log(

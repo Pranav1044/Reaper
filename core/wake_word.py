@@ -20,12 +20,23 @@ MODEL_SPECS = (
         "name": "vosk-model-small-en-us-0.15",
         "grammar": '["reaper", "[unk]"]',
         "wake_forms": {"reaper"},
+        "session_grammar": (
+            '["reaper jaag jao", "jaag jao", "reaper jag jao", "jag jao", '
+            '"reaper jaago", "jaago", "reaper shuru ho jao", "shuru ho jao", '
+            '"reaper start", "start", "reaper on", "on", "reaper sleep", "sleep", '
+            '"reaper stop", "stop", "[unk]"]'
+        ),
     },
     {
         "label": "Hindi",
         "name": "vosk-model-small-hi-0.22",
         "grammar": '["रीपर", "[unk]"]',
         "wake_forms": {"रीपर"},
+        "session_grammar": (
+            '["रीपर जाग जाओ", "जाग जाओ", "रीपर जागो", "जागो", '
+            '"रीपर शुरू हो जाओ", "शुरू हो जाओ", "रीपर स्टार्ट", "स्टार्ट", '
+            '"रीपर बंद हो जाओ", "बंद हो जाओ", "रीपर सो जाओ", "सो जाओ", "[unk]"]'
+        ),
     },
 )
 
@@ -150,11 +161,18 @@ class WakeWordEngine:
             model = self._models.get(spec["name"])
             if model is None:
                 continue
-            recognizer = KaldiRecognizer(model, self.sample_rate)
-            recognizer.AcceptWaveform(pcm)
-            text = result_text(recognizer.FinalResult())
-            if text and text not in texts:
-                texts.append(text)
+            for grammar in (spec.get("session_grammar"), None):
+                try:
+                    if grammar:
+                        recognizer = KaldiRecognizer(model, self.sample_rate, grammar)
+                    else:
+                        recognizer = KaldiRecognizer(model, self.sample_rate)
+                    recognizer.AcceptWaveform(pcm)
+                    text = result_text(recognizer.FinalResult())
+                except Exception:
+                    continue
+                if text and text not in {"[unk]"} and text not in texts:
+                    texts.append(text)
         return texts
 
     def reset(self) -> None:

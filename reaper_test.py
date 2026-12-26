@@ -12,6 +12,7 @@ from pathlib import Path
 
 from core.ask import AcceptedAnswer, ask_did_you_mean, ask_question
 from core.intent import load_commands, route_text
+from core.song_match import choose_song
 from core.mic_stream import SAMPLE_RATE
 from core.runtime import (
     InstanceLock,
@@ -97,6 +98,33 @@ def run_checks() -> int:
         "play sleep does not sleep",
         session_action(["Reaper play sleep"], commands, wake_already=False) is None,
     ):
+        failed += 1
+    for phrase in ("jaag jao", "jag jao", "shuru ho jao", "start", "जाग जाओ", "स्टार्ट"):
+        if not check(
+            f"offline wake {phrase}",
+            session_action([phrase], commands, wake_already=True) == "wake",
+        ):
+            failed += 1
+    for phrase in ("Reaper sleep", "Reaper so jao", "Reaper band ho jao", "Reaper stop"):
+        routed = route_text(phrase, commands)
+        if not check(
+            f"{phrase} is sleep, not a song question",
+            routed.intent == "stop" and not routed.needs_song,
+            routed.intent or "none",
+        ):
+            failed += 1
+    empty_choice = choose_song([], object(), commands, memory={})
+    if not check(
+        "empty play query asks which song",
+        empty_choice.reply == "Kaunsa gaana, sir?",
+        empty_choice.reply,
+    ):
+        failed += 1
+    start = route_text("Reaper start", commands)
+    if not check("Reaper start routes as wake", start.intent == "wake", start.intent or "none"):
+        failed += 1
+    jaag = route_text("Reaper jaag jao", commands)
+    if not check("Reaper jaag jao routes as wake", jaag.intent == "wake", jaag.intent or "none"):
         failed += 1
     if not check("repair alone is not a command", not known_command_text("repair", commands)):
         failed += 1
