@@ -1,0 +1,33 @@
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+
+# API keys and local settings
+config.json
+.env
+.env.*
+*.pem
+.spotify_cache
+.cache
+.cache-*
+
+# Logs
+logs/
+*.log
+
+# Microphone test recordings
+recordings/
+*.wav
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
