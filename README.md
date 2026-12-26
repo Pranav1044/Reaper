@@ -34,7 +34,8 @@ pip install -r requirements.txt
 python stt_test.py
 ```
 
-This step needs internet. Press Enter, then say one English or Hinglish command, including a song name. The test prints `en-IN` first, then `hi-IN`. Press Ctrl+C to stop.
+This step needs internet. Press Enter, then say one English or Hinglish command, including a song name. The test prints every `en-IN` and `hi-IN` alternative, without translating the heard text. Press Ctrl+C to stop.
 
-A pass is English and Hinglish commands, with song names, coming out usably.
+A pass is English and Hinglish commands, with song names, coming out usably. Check whether a misheard song name still appears in one of the alternatives.
+
 

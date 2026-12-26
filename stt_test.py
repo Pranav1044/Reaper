@@ -5,13 +5,16 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
-from core.speech_to_text import preferred_transcript, transcribe_wav
+from core.speech_to_text import all_transcripts, save_alternatives, transcribe_wav
 from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
 
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "stt_test.wav"
+ALTERNATIVES_PATH = Path(__file__).resolve().parent / "recordings" / "stt_alternatives.json"
 DEFAULT_SECONDS = 6
 TEST_PHRASES = (
+    "Reaper play song Hope",
     "Reaper play song Liggi",
     "Reaper Liggi gaana chalao",
     "Reaper pause the song",
@@ -21,13 +24,24 @@ TEST_PHRASES = (
 )
 
 
-def show_results(results: dict[str, str]) -> None:
-    print(f"en-IN: {results.get('en-IN') or '(not understood)'}")
-    print(f"hi-IN: {results.get('hi-IN') or '(not understood)'}")
-    chosen = preferred_transcript(results)
-    if chosen:
-        print(f"Usable text: {chosen}")
-    else:
+def show_results(results: dict[str, list[dict[str, Any]]]) -> None:
+    for language in ("en-IN", "hi-IN"):
+        alternatives = results.get(language) or []
+        print(f"{language} alternatives:")
+        if not alternatives:
+            print("  (not understood)")
+            continue
+        for index, item in enumerate(alternatives, start=1):
+            transcript = item["transcript"]
+            confidence = item.get("confidence")
+            if confidence is None:
+                print(f"  {index}. {transcript}")
+            else:
+                print(f"  {index}. {transcript}  (confidence {confidence})")
+
+    save_alternatives(ALTERNATIVES_PATH, results)
+    print(f"Kept alternatives: {ALTERNATIVES_PATH}")
+    if not all_transcripts(results):
         print("FAIL: neither language setting understood the command.")
 
 
@@ -39,7 +53,7 @@ def test_wav(path: Path) -> int:
         print(f"FAIL: {error}")
         return 1
     show_results(results)
-    return 0 if preferred_transcript(results) else 1
+    return 0 if all_transcripts(results) else 1
 
 
 def test_microphone(seconds: float) -> int:
@@ -53,9 +67,10 @@ def test_microphone(seconds: float) -> int:
         return 1
 
     print("Reaper Step 3: speech-to-text test")
-    print("Speak one command after the beep prompt. Try these:")
+    print("Speak one command after the prompt. Try these:")
     for phrase in TEST_PHRASES:
         print(f"  {phrase}")
+    print("The test prints every en-IN and hi-IN alternative, without translating.")
     print("Press Ctrl+C to stop.")
     print()
 
@@ -75,7 +90,7 @@ def test_microphone(seconds: float) -> int:
             print()
     except KeyboardInterrupt:
         print()
-        print("Stopped. PASS if English and Hinglish commands, including song names, came out usably.")
+        print("Stopped. Check whether the song name you said appears in any alternative.")
         return 0
     except RuntimeError as error:
         print(f"FAIL: {error}")
