@@ -125,7 +125,6 @@ def run_pair_checks() -> int:
     if failed:
         print(f"FAIL: {failed} routing check(s) failed.")
         return 1
-    print("PASS: every English and Hinglish pair reached the same action.")
     print("PASS: every automated routing case matched.")
     return 0
 
@@ -187,6 +186,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Test English and Hinglish intent routing.")
     parser.add_argument("--text", help="Route one typed phrase instead of using the microphone.")
     parser.add_argument("--check", action="store_true", help="Check the built-in English and Hinglish pairs.")
+    parser.add_argument("--verbose", action="store_true", help="Print every automated check.")
     parser.add_argument(
         "--seconds",
         type=float,
@@ -199,13 +199,19 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if args.check:
-        return run_pair_checks()
+        from core.check_output import quiet_checks
+
+        with quiet_checks(args.verbose):
+            return run_pair_checks()
     if args.text:
         return test_text(args.text)
     if args.seconds <= 0:
         print("Recording length must be greater than 0 seconds.")
         return 1
-    pair_status = run_pair_checks()
+    from core.check_output import quiet_checks
+
+    with quiet_checks(args.verbose):
+        pair_status = run_pair_checks()
     if pair_status != 0:
         return pair_status
     print()

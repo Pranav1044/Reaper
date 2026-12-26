@@ -1,0 +1,29 @@
+# Logs
+logs/
+*.log
+
+# Recordings
+recordings/
+*.wav
+
+# Cached audio and cache files
+cache/
+*.mp3
+.cache
+.cache-*
+.spotify_cache
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Local settings and keys
+config.json
+.env
+.env.*
+
+# Offline models and bytecode
+models/
+__pycache__/
+*.pyc

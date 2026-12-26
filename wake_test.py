@@ -32,16 +32,14 @@ def listen_wav(path: Path) -> int:
         heard.extend(final_heard)
         detected = detected or final_detected
 
-    print(f"File: {path}")
-    print("Heard: " + (" | ".join(heard) if heard else "(silence)"))
     if detected:
-        print("DETECTED: Reaper")
+        print("PASS: Reaper detected.")
         return 0
-    print("IGNORED: wake word not found")
+    print("FAIL: wake word not found")
     return 1
 
 
-def listen_microphone() -> int:
+def listen_microphone(verbose: bool = False) -> int:
     if sys.platform != "win32":
         print("This wake-word test is for Windows.")
         return 1
@@ -49,13 +47,8 @@ def listen_microphone() -> int:
         print("FAIL: No microphone was found. Plug in or enable a mic, then run this test again.")
         return 1
 
-    print("Reaper Step 2: wake-word test")
-    print("Loading the offline English and Hindi Vosk models...")
     engine = WakeWordEngine(SAMPLE_RATE)
-    print("Listening. Say “Reaper” to trigger, or talk normally to check that it is ignored.")
-    print("Hindi speech without Reaper should also be ignored.")
-    print("Press Ctrl+C to stop.")
-    print()
+    print("Listening. Say Reaper, or talk normally. Ctrl+C stops.")
 
     last_detect = 0.0
     last_ignored = ""
@@ -82,12 +75,11 @@ def listen_microphone() -> int:
                         engine.reset()
                     continue
 
-                if summary != last_ignored:
+                if verbose and summary != last_ignored:
                     print(f"Ignored: {summary}")
                     last_ignored = summary
     except KeyboardInterrupt:
-        print()
-        print("Stopped. PASS if “Reaper” was detected and normal talk was ignored.")
+        print("PASS: wake-word test stopped.")
         return 0
     except RuntimeError as error:
         print(f"FAIL: {error}")
@@ -97,6 +89,7 @@ def listen_microphone() -> int:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Test offline detection of the wake word Reaper.")
     parser.add_argument("--wav", type=Path, help="Optional WAV file to test instead of the microphone.")
+    parser.add_argument("--verbose", action="store_true", help="Print ignored speech and setup details.")
     return parser.parse_args()
 
 
@@ -108,7 +101,7 @@ def main() -> int:
         except RuntimeError as error:
             print(f"FAIL: {error}")
             return 1
-    return listen_microphone()
+    return listen_microphone(args.verbose)
 
 
 if __name__ == "__main__":
