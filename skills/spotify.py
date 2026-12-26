@@ -6,7 +6,7 @@ from typing import Any
 
 from core.config import load_config
 from core.intent import load_commands
-from core.media_keys import send_action
+from core.playback import apply_control
 from core.song_match import SongDecision, Track, choose_song
 from skills.ytmusic import YouTubeMusicClient, YouTubeMusicError
 
@@ -132,5 +132,22 @@ class SpotifyClient:
             return self.api.currently_playing_name()
         return ""
 
-    def control(self, action: str) -> None:
-        send_action(action)
+    def control(self, action: str) -> dict[str, Any]:
+        player_press = None
+        player_status = None
+        if self.ytmusic is not None:
+            from skills.ytmusic_controls import player_status as read_player_status
+            from skills.ytmusic_controls import press_player
+
+            player_press = press_player
+            player_status = read_player_status
+        result = apply_control(
+            action,
+            player_press=player_press,
+            player_status=player_status,
+        )
+        if action in {"resume", "next", "previous"} and result.get("ok") and self.ytmusic is not None:
+            from skills.ad_watch import start_watching
+
+            start_watching(self.config)
+        return result

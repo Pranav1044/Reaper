@@ -28,8 +28,19 @@ class KEYBDINPUT(ctypes.Structure):
     ]
 
 
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
 class INPUTUNION(ctypes.Union):
-    _fields_ = [("ki", KEYBDINPUT)]
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
 
 
 class INPUT(ctypes.Structure):
@@ -43,6 +54,9 @@ def _send_vk(vk: int) -> None:
     if sys.platform != "win32":
         raise RuntimeError("Windows media keys are only available on Windows.")
     extra = ULONG_PTR(0)
+    user32 = ctypes.windll.user32
+    user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+    user32.SendInput.restype = wintypes.UINT
     down = INPUT(
         type=INPUT_KEYBOARD,
         union=INPUTUNION(
@@ -56,7 +70,7 @@ def _send_vk(vk: int) -> None:
         ),
     )
     inputs = (INPUT * 2)(down, up)
-    sent = ctypes.windll.user32.SendInput(2, inputs, ctypes.sizeof(INPUT))
+    sent = user32.SendInput(2, inputs, ctypes.sizeof(INPUT))
     if sent != 2:
         raise RuntimeError("Windows did not accept the media key.")
     time.sleep(0.15)

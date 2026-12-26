@@ -1,0 +1,545 @@
+"""Step 7 playback-control test: pause, resume, next, and previous by voice."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from core.config import ensure_local_config
+from core.intent import load_commands, log_route, play_song_queries, route_alternatives, route_text
+from core.media_session import current_session, session_label
+from skills.ytmusic_controls import player_buttons, player_status, press_player
+from core.playback import apply_control, planned_control
+from core.speech_to_text import transcribe_wav
+from mic_test import amplify_pcm, list_devices, record_seconds, save_wav
+from skills.ad_watch import stop_watching
+from skills.spotify import SpotifyClient, SpotifyError, music_service
+from skills.ytmusic import YouTubeMusicError
+
+OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "controls_test.wav"
+DEFAULT_SECONDS = 6
+CONTROL_INTENTS = ("pause", "resume", "next", "previous")
+PAIR_CHECKS = (
+    ("pause", "Reaper pause the song", "Reaper gaana roko"),
+    ("resume", "Reaper resume", "Reaper gaana wapas chalao"),
+    ("next", "Reaper next song", "Reaper agla gaana"),
+    ("previous", "Reaper previous song", "Reaper pichla gaana"),
+)
+TEST_PHRASES = (
+    "Reaper play song Believer",
+    "Reaper pause the song",
+    "Reaper gaana roko",
+    "Reaper resume",
+    "Reaper gaana wapas chalao",
+    "Reaper next song",
+    "Reaper agla gaana",
+    "Reaper previous song",
+    "Reaper pichla gaana",
+)
+REPLY_KEYS = {
+    "pause": "paused",
+    "resume": "resumed",
+    "next": "next",
+    "previous": "previous",
+}
+
+
+class FakePlayer:
+    def __init__(self, title: str = "Believer", status: str = "Playing") -> None:
+        self.session = {
+            "title": title,
+            "artist": "Imagine Dragons",
+            "status": status,
+            "app": "chrome",
+        }
+        self.session_calls: list[str] = []
+        self.key_calls: list[str] = []
+        self.session_works = True
+        self.next_title = "Radio Song"
+
+    def read(self) -> dict[str, str]:
+        return dict(self.session)
+
+    def send_session(self, action: str) -> bool:
+        self.session_calls.append(action)
+        if not self.session_works:
+            return False
+        self._apply(action)
+        return True
+
+    def send_key(self, action: str) -> None:
+        self.key_calls.append(action)
+        self._apply(action)
+
+    def _apply(self, action: str) -> None:
+        if action == "pause":
+            self.session["status"] = "Paused"
+            return
+        if action == "resume":
+            self.session["status"] = "Playing"
+            return
+        if action == "next":
+            self.session["title"] = self.next_title
+            self.session["status"] = "Playing"
+            return
+        if action == "previous":
+            self.session["title"] = "Believer"
+            self.session["status"] = "Playing"
+
+
+def speak_or_print(text: str) -> None:
+    if not text:
+        return
+    print(f"Reply: {text}")
+    try:
+        from core.voice import VoiceReply
+
+        VoiceReply().speak(text)
+    except Exception as error:
+        print(f"Voice reply skipped ({error}).")
+
+
+def control_reply(commands: dict[str, Any], action: str, ok: bool) -> str:
+    replies = commands.get("replies") or {}
+    if not ok:
+        return str(replies.get("control_failed") or "Sorry sir, yeh control nahi chal paya")
+    key = REPLY_KEYS.get(action) or ""
+    return str(replies.get(key) or "Ho gaya sir!")
+
+
+def best_query(queries: list[str]) -> str:
+    cleaned = [query.strip() for query in queries if query.strip()]
+    if not cleaned:
+        return ""
+    return max(cleaned, key=len)
+
+
+def playback_snapshot() -> dict[str, str]:
+    session = current_session()
+    if not str(session.get("status") or "").strip():
+        session["status"] = player_status()
+    return session
+
+
+def wait_for_session(timeout: float = 20.0) -> dict[str, str]:
+    deadline = time.time() + timeout
+    last = playback_snapshot()
+    while time.time() < deadline:
+        last = playback_snapshot()
+        if last.get("status") or last.get("title"):
+            if str(last.get("status") or "").lower() in {"playing", "paused"}:
+                return last
+            if player_buttons().get("pause") or player_buttons().get("play"):
+                return last
+        time.sleep(1)
+    return last
+
+
+def ensure_playing() -> dict[str, str]:
+    snapshot = wait_for_session()
+    if player_status() == "playing" or str(snapshot.get("status") or "").lower() == "playing":
+        return playback_snapshot()
+    if player_buttons().get("play"):
+        print("YouTube Music is open, but the song is not playing. Pressing Play.")
+        press_player("resume")
+        time.sleep(2)
+    return wait_for_session()
+
+
+def run_checks() -> int:
+    commands = load_commands()
+    settings = ensure_local_config()
+    failed = 0
+
+    print("Checking the Windows media-key INPUT size...")
+    if sys.platform == "win32":
+        import ctypes
+        from core.media_keys import INPUT
+
+        size = ctypes.sizeof(INPUT)
+        expected = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+        if size != expected:
+            failed += 1
+            print(f"  FAIL: INPUT size is {size}, expected {expected}")
+        else:
+            print(f"  PASS: INPUT size is {size}")
+    else:
+        print("  SKIP: media keys are Windows-only")
+
+    print("Checking music_service stays on YouTube Music...")
+    if music_service(settings) != "ytmusic":
+        failed += 1
+        print(f"  FAIL: music_service is {music_service(settings)!r}")
+    else:
+        print("  PASS: music_service is ytmusic")
+
+    print("Checking English and Hinglish playback commands...")
+    for intent, english, hinglish in PAIR_CHECKS:
+        english_route = route_text(english, commands)
+        hinglish_route = route_text(hinglish, commands)
+        same = (
+            english_route.intent == intent
+            and hinglish_route.intent == intent
+            and english_route.action == hinglish_route.action
+        )
+        status = "PASS" if same else "FAIL"
+        print(f"  {status}: {english!r} and {hinglish!r} -> {intent}")
+        if not same:
+            failed += 1
+
+    print("Checking pause and resume stay explicit...")
+    plan_cases = (
+        ("pause", "Playing", "pause"),
+        ("pause", "Paused", "noop"),
+        ("resume", "Paused", "resume"),
+        ("resume", "Playing", "noop"),
+        ("next", "Playing", "next"),
+        ("previous", "Playing", "previous"),
+    )
+    for action, status, expected in plan_cases:
+        got = planned_control(action, status)
+        if got != expected:
+            failed += 1
+            print(f"  FAIL: {action} while {status} -> {got}, expected {expected}")
+        else:
+            print(f"  PASS: {action} while {status} -> {expected}")
+
+    print("Checking fake pause, resume, next, and previous...")
+    player = FakePlayer()
+    pause = apply_control(
+        "pause",
+        reader=player.read,
+        session_sender=player.send_session,
+        key_sender=player.send_key,
+        settle_seconds=0,
+        wait_seconds=0,
+    )
+    pause_again = apply_control(
+        "pause",
+        reader=player.read,
+        session_sender=player.send_session,
+        key_sender=player.send_key,
+        settle_seconds=0,
+        wait_seconds=0,
+    )
+    resume = apply_control(
+        "resume",
+        reader=player.read,
+        session_sender=player.send_session,
+        key_sender=player.send_key,
+        settle_seconds=0,
+        wait_seconds=0,
+    )
+    resume_again = apply_control(
+        "resume",
+        reader=player.read,
+        session_sender=player.send_session,
+        key_sender=player.send_key,
+        settle_seconds=0,
+        wait_seconds=0,
+    )
+    nxt = apply_control(
+        "next",
+        reader=player.read,
+        session_sender=player.send_session,
+        key_sender=player.send_key,
+        settle_seconds=0,
+        wait_seconds=0,
+    )
+    prev = apply_control(
+        "previous",
+        reader=player.read,
+        session_sender=player.send_session,
+        key_sender=player.send_key,
+        settle_seconds=0,
+        wait_seconds=0,
+    )
+    fake_checks = (
+        ("pause", pause["ok"] and pause["after"]["status"] == "Paused" and pause["plan"] == "pause"),
+        ("pause again stays paused", pause_again["ok"] and pause_again["plan"] == "noop"),
+        ("resume", resume["ok"] and resume["after"]["status"] == "Playing"),
+        ("resume again stays playing", resume_again["ok"] and resume_again["plan"] == "noop"),
+        ("next", nxt["ok"] and nxt["after"]["title"] == "Radio Song"),
+        ("previous", prev["ok"] and prev["after"]["title"] == "Believer"),
+        ("no media key when the session accepts the command", player.key_calls == []),
+    )
+    for name, ok in fake_checks:
+        status = "PASS" if ok else "FAIL"
+        print(f"  {status}: {name}")
+        if not ok:
+            failed += 1
+
+    print("Checking media-key fallback when the session rejects the command...")
+    fallback = FakePlayer()
+    fallback.session_works = False
+    paused = apply_control(
+        "pause",
+        reader=fallback.read,
+        session_sender=fallback.send_session,
+        key_sender=fallback.send_key,
+        settle_seconds=0,
+        wait_seconds=0,
+    )
+    if paused["ok"] and fallback.key_calls == ["pause"] and paused["how"] == "media_key":
+        print("  PASS: pause fell back to the media key")
+    else:
+        failed += 1
+        print(f"  FAIL: fallback how={paused['how']} keys={fallback.key_calls}")
+
+    print("Checking control replies...")
+    replies = commands.get("replies") or {}
+    for key in ("paused", "resumed", "next", "previous", "control_failed"):
+        if replies.get(key):
+            print(f"  PASS: reply {key}")
+        else:
+            failed += 1
+            print(f"  FAIL: missing reply {key}")
+
+    if failed:
+        print(f"FAIL: {failed} check(s) failed.")
+        return 1
+    print("PASS: every automated Step 7 check matched.")
+    return 0
+
+
+def connect_client() -> SpotifyClient:
+    settings = ensure_local_config()
+    client = SpotifyClient(settings)
+    print("music_service is ytmusic. Play opens a YouTube Music watch URL in the default browser.")
+    print("No Spotify or Google password is requested or stored.")
+    print("Pause, resume, next, and previous press the YouTube Music player buttons first.")
+    return client
+
+
+def play_query(client: SpotifyClient, query: str, queries: list[str] | None = None) -> int:
+    print(f"Play query: {query or '(none)'}")
+    if not (query or queries):
+        speak_or_print("Kaunsa gaana, sir?")
+        return 0
+    try:
+        result = client.play_query(query, open_browser=True, queries=queries)
+    except (SpotifyError, YouTubeMusicError) as error:
+        speak_or_print("Sorry sir, yeh gaana nahi mila")
+        print(f"FAIL: {error}")
+        return 1
+    print(f"Chosen song: {result.get('title')}")
+    print(f"Watch URL: {result.get('url')}")
+    if result.get("action") != "play":
+        speak_or_print(str(result.get("reply") or "Kaunsa gaana, sir?"))
+        return 0
+    speak_or_print("Ji sir, abhi chalati hoon!")
+    return 0
+
+
+def run_control(client: SpotifyClient, action: str, commands: dict[str, Any], speak: bool) -> int:
+    try:
+        result = client.control(action)
+    except RuntimeError as error:
+        print(f"FAIL: {error}")
+        if speak:
+            speak_or_print(control_reply(commands, action, False))
+        return 1
+    print(f"Control: {action}")
+    print(f"Plan: {result.get('plan')} via {result.get('how')}")
+    print(f"Before: {result.get('before_label')}")
+    print(f"After: {result.get('after_label')}")
+    ok = bool(result.get("ok"))
+    print("PASS" if ok else "FAIL")
+    if speak:
+        speak_or_print(control_reply(commands, action, ok))
+    return 0 if ok else 1
+
+
+def run_live() -> int:
+    client = connect_client()
+    commands = load_commands()
+    print("Step 7 live test: play one song, then pause, resume, next, and previous.")
+    try:
+        played = client.play_query("Believer by Imagine Dragons", open_browser=True)
+    except (SpotifyError, YouTubeMusicError) as error:
+        print(f"FAIL: {error}")
+        return 1
+    print(f"Chosen song: {played.get('title')}")
+    print(f"Watch URL: {played.get('url')}")
+    if played.get("action") != "play":
+        print("FAIL: could not open a YouTube Music song for the control test.")
+        return 1
+
+    before = ensure_playing()
+    print(f"Now playing: {session_label(before)}")
+    print(f"Player buttons: {player_buttons()}")
+    if player_status() != "playing" and str(before.get("status") or "").lower() != "playing":
+        print("FAIL: YouTube Music did not start playing.")
+        return 1
+
+    failed = 0
+    for action in CONTROL_INTENTS:
+        print()
+        if run_control(client, action, commands, speak=False) != 0:
+            failed += 1
+        if action == "pause":
+            print()
+            print("Pause again should leave the song paused.")
+            again = client.control("pause")
+            stayed = again.get("plan") == "noop" and str(again.get("after", {}).get("status") or "").lower() in {
+                "paused",
+                "stopped",
+                "closed",
+            }
+            print(f"After second pause: {again.get('after_label')}")
+            if stayed:
+                print("PASS: second pause stayed paused")
+            else:
+                failed += 1
+                print("FAIL: second pause did not stay paused")
+
+    stop_watching()
+    print()
+    if failed:
+        print(f"FAIL: {failed} live control check(s) failed.")
+        return 1
+    print("PASS: pause, resume, next, and previous changed YouTube Music playback.")
+    return 0
+
+
+def test_text(text: str, play: bool) -> int:
+    commands = load_commands()
+    result = route_text(text, commands)
+    log_route(result)
+    print(f"Heard: {result.transcript}")
+    print(f"Intent: {result.intent}")
+    if result.ignored:
+        print("Ignored: wake word was not heard.")
+        return 0
+    if result.needs_song:
+        speak_or_print(result.reply or "Kaunsa gaana, sir?")
+        return 0
+    if result.intent in CONTROL_INTENTS:
+        if not play:
+            print(f"Would run playback control {result.intent}.")
+            print(f"Current session: {session_label()}")
+            return 0
+        return run_control(connect_client(), str(result.intent), commands, speak=True)
+    if result.intent != "play":
+        if result.reply:
+            print(f"Reply: {result.reply}")
+        return 0
+    queries = play_song_queries(result, commands)
+    query = best_query(queries)
+    if not play:
+        print(f"Song query: {query or '(none)'}")
+        return 0
+    return play_query(connect_client(), query, queries=queries)
+
+
+def test_microphone(seconds: float) -> int:
+    if sys.platform != "win32":
+        print("This playback-control test is for Windows.")
+        return 1
+    inputs, _outputs = list_devices()
+    if inputs < 1:
+        print("FAIL: No microphone was found. Plug in or enable a mic, then run this test again.")
+        return 1
+
+    client = connect_client()
+    commands = load_commands()
+    print("Reaper Step 7: pause, resume, next, and previous by voice")
+    print("First play a song, then say a control command. Try:")
+    for phrase in TEST_PHRASES:
+        print(f"  {phrase}")
+    print("Say Reaper stop or press Ctrl+C to stop.")
+    print()
+
+    try:
+        while True:
+            try:
+                input("Press Enter, then say one command...")
+            except EOFError:
+                print("No keyboard input was available, so recording will start now.")
+            print("Recording... speak now.")
+            pcm = record_seconds(seconds)
+            boosted, _gain, original_peak, _boosted_peak = amplify_pcm(pcm)
+            save_wav(OUTPUT_PATH, boosted)
+            print(f"Original peak level: {original_peak} / 32767")
+            results = transcribe_wav(OUTPUT_PATH)
+            routed = route_alternatives(results, commands)
+            log_route(routed)
+            print(f"Heard: {routed.transcript or '(nothing)'}")
+            if routed.alternatives:
+                print("Alternatives: " + " | ".join(routed.alternatives))
+            if routed.ignored:
+                print("Ignored: wake word was not heard.")
+                print()
+                continue
+            if routed.intent == "stop":
+                stop_watching()
+                print("Stopping Reaper.")
+                return 0
+            if routed.needs_song:
+                speak_or_print(routed.reply or "Kaunsa gaana, sir?")
+                print()
+                continue
+            if routed.intent in CONTROL_INTENTS:
+                run_control(client, str(routed.intent), commands, speak=True)
+                print()
+                continue
+            if routed.intent != "play":
+                speak_or_print("Sorry sir, yeh abhi nahi aata")
+                print()
+                continue
+            queries = play_song_queries(routed, commands)
+            query = best_query(queries)
+            play_query(client, query, queries=queries)
+            print()
+    except KeyboardInterrupt:
+        print()
+        stop_watching()
+        print("Stopped.")
+        return 0
+    except (RuntimeError, SpotifyError, YouTubeMusicError) as error:
+        print(f"FAIL: {error}")
+        return 1
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Test pause, resume, next, and previous.")
+    parser.add_argument("--check", action="store_true", help="Run the automated Step 7 checks.")
+    parser.add_argument("--live", action="store_true", help="Play one song and send each control.")
+    parser.add_argument("--session", action="store_true", help="Print the current Windows media session.")
+    parser.add_argument("--text", help="Route one typed phrase. Add --play to run the control.")
+    parser.add_argument("--play", action="store_true", help="With --text, play the song or run the control.")
+    parser.add_argument(
+        "--seconds",
+        type=float,
+        default=DEFAULT_SECONDS,
+        help=f"How long to record, in seconds (default: {DEFAULT_SECONDS}).",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    if args.check:
+        return run_checks()
+    if args.session:
+        print(session_label())
+        return 0
+    if args.live:
+        return run_live()
+    if args.text:
+        return test_text(args.text, play=args.play)
+    if args.seconds <= 0:
+        print("Recording length must be greater than 0 seconds.")
+        return 1
+    check_status = run_checks()
+    if check_status != 0:
+        return check_status
+    print()
+    return test_microphone(args.seconds)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

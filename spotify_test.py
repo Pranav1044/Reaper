@@ -356,34 +356,23 @@ def run_controls() -> int:
 
     checks = []
 
-    client.control("pause")
-    paused = wait_for_status({"paused", "stopped"})
-    pause_ok = str(paused.get("status") or "").lower() in {"paused", "stopped"}
+    pause = client.control("pause")
+    paused = pause.get("after") or wait_for_status({"paused", "stopped"})
+    pause_ok = bool(pause.get("ok"))
     checks.append(("pause", pause_ok, session_label(paused)))
 
-    client.control("resume")
-    resumed = wait_for_status({"playing"})
-    resume_ok = str(resumed.get("status") or "").lower() == "playing"
+    resume = client.control("resume")
+    resumed = resume.get("after") or wait_for_status({"playing"})
+    resume_ok = bool(resume.get("ok"))
     checks.append(("resume", resume_ok, session_label(resumed)))
 
-    title_before_next = str(current_session().get("title") or "")
-    client.control("next")
-    time.sleep(3)
-    after_next = current_session()
-    next_ok = bool(after_next.get("title")) and (
-        after_next.get("title") != title_before_next
-        or str(after_next.get("status") or "").lower() == "playing"
-    )
-    if after_next.get("title") == title_before_next:
-        next_ok = False
-    checks.append(("next", next_ok, session_label(after_next)))
+    nxt = client.control("next")
+    after_next = nxt.get("after") or current_session()
+    checks.append(("next", bool(nxt.get("ok")), session_label(after_next)))
 
-    title_before_prev = str(current_session().get("title") or "")
-    client.control("previous")
-    time.sleep(3)
-    after_prev = current_session()
-    prev_ok = bool(after_prev.get("title")) and after_prev.get("title") != title_before_prev
-    checks.append(("previous", prev_ok, session_label(after_prev)))
+    prev = client.control("previous")
+    after_prev = prev.get("after") or current_session()
+    checks.append(("previous", bool(prev.get("ok")), session_label(after_prev)))
 
     failed = 0
     print()
@@ -498,9 +487,10 @@ def test_text(text: str, play: bool) -> int:
             print(f"Would send the Windows media key for {result.intent}.")
             return 0
         client = connect_client()
-        client.control(str(result.intent))
-        print(f"Sent media key: {result.intent}")
-        return 0
+        control = client.control(str(result.intent))
+        print(f"Control: {result.intent} via {control.get('how')}")
+        print(f"After: {control.get('after_label')}")
+        return 0 if control.get("ok") else 1
     if result.intent != "play":
         if result.reply:
             print(f"Reply: {result.reply}")
@@ -571,8 +561,9 @@ def test_microphone(seconds: float) -> int:
                 print()
                 continue
             if routed.intent in {"pause", "resume", "next", "previous"}:
-                client.control(str(routed.intent))
-                print(f"Sent media key: {routed.intent}")
+                control = client.control(str(routed.intent))
+                print(f"Control: {routed.intent} via {control.get('how')}")
+                print(f"After: {control.get('after_label')}")
                 print()
                 continue
             if routed.intent != "play":

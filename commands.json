@@ -75,7 +75,12 @@
     "which_song": "Kaunsa, sir? Pehla {first_song} by {first_artist}, ya doosra {second_song} by {second_artist}?",
     "playing": "Ji sir, abhi chalati hoon!",
     "search_opened": "Sir, search khol diya hai, aap play daba do",
-    "not_found": "Sorry sir, yeh gaana nahi mila"
+    "not_found": "Sorry sir, yeh gaana nahi mila",
+    "paused": "Rok diya sir",
+    "resumed": "Wapas chala diya sir",
+    "next": "Agla gaana, sir",
+    "previous": "Pichla gaana, sir",
+    "control_failed": "Sorry sir, yeh control nahi chal paya"
   },
   "intents": {
     "pause": {

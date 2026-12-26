@@ -80,7 +80,25 @@ python spotify_test.py
 
 `python spotify_test.py --check` runs the automated checks. `python spotify_test.py --experiment` finds a YouTube Music song for 5 songs, prints the chosen song, artist, and watch URL, and opens each URL in the default browser. `python spotify_test.py --controls` tests pause, resume, next, and previous with YouTube Music. `python spotify_test.py --ads` plays one song and watches for a real ad. `python spotify_test.py --ad-buttons` prints the browser window title and the button names Windows can see. `python spotify_test.py --ad-capture` logs the media session and YouTube Music page elements until Ctrl+C. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper, such as `Reaper play song Liggi` or `Reaper Liggi gaana chalao`. If no song is named, Reaper asks `Kaunsa gaana, sir?`. If the match is unsure, Reaper asks which song. Reaper opens the matching YouTube Music watch URL. When an ad starts, Reaper says `Abhi ad chal raha hai` once and presses YouTube's Skip button when it appears. Unskippable ads play fully. Pause, resume, next, and previous use Windows media keys. Say `Reaper stop` or press Ctrl+C to stop.
 
-A pass is the requested song opening on YouTube Music in the default browser, the media keys working with that playback, and a skippable ad being skipped only with YouTube's own Skip button.
+A pass is the requested song opening on YouTube Music in the default browser, and a skippable ad being skipped only with YouTube's own Skip button.
+
+## Step 7: playback controls
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python controls_test.py --check
+python controls_test.py --live
+python controls_test.py
+```
+
+`python controls_test.py --check` runs the automated routing and control cases. It does not need a Spotify or Google login.
+
+`python controls_test.py --live` opens Believer on YouTube Music, then pauses, pauses again, resumes, skips next, and goes previous. If the song does not autoplay, the test presses Play. Pause must leave a paused song paused. Resume must leave a playing song playing.
+
+The microphone test needs internet. Play a song first, then say one control command that starts with Reaper, such as `Reaper pause the song`, `Reaper gaana roko`, `Reaper resume`, `Reaper gaana wapas chalao`, `Reaper next song`, `Reaper agla gaana`, `Reaper previous song`, or `Reaper pichla gaana`. Say `Reaper stop` or press Ctrl+C to stop.
+
+A pass is pause, resume, next, and previous working by voice, in English and Hinglish, on the song that is playing.
 
 
 
