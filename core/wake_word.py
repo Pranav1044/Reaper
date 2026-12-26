@@ -108,6 +108,14 @@ class WakeWordEngine:
                 detected = True
         return detected, heard
 
+    def partial_wake(self) -> bool:
+        """True when a live partial result already contains the wake word."""
+        for spec, recognizer in self._recognizers:
+            text = result_text(recognizer.PartialResult())
+            if text and text_has_wake_word(text, spec["wake_forms"]):
+                return True
+        return False
+
     def reset(self) -> None:
         for _, recognizer in self._recognizers:
             recognizer.Reset()

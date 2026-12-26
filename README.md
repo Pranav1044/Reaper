@@ -102,6 +102,23 @@ Song memory: the first request for an unsaved song asks which artist. After that
 
 A pass is pause, resume, next, and previous working by voice, in English and Hinglish, on the song that is playing. The which-one answer also works with no Enter and no Reaper. The first play of an unsaved song asks, and the second play does not.
 
+## Step 8: silent auto-start
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python reaper_test.py --check
+.\.venv\Scripts\pythonw.exe reaper.py
+```
+
+`python reaper_test.py --check` runs the automated checks. It does not need a microphone and does not create a scheduled task.
+
+The main app listens for `Reaper` with the offline detector. Do not press Enter. No console window should appear. Say a command in the same sentence, or say `Reaper`, pause, then say the command. Follow-up questions still need no Enter and no `Reaper`. Say `Reaper stop` or `Reaper band ho jao` to close it. Errors go to `logs/reaper.log`. Important errors are spoken.
+
+Auto-start is not turned on until you approve it. After approval, `python autostart.py --install` creates a Task Scheduler task named `Reaper` that starts `pythonw.exe` at login. `python autostart.py --remove` deletes that task.
+
+A pass is: after restart, Reaper runs with no console, only one copy runs, voice commands work, and `Reaper stop` or `Reaper band ho jao` closes it.
+
 
 
 
