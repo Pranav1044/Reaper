@@ -19,6 +19,9 @@ SAMPLE_RATE = 16000
 CHANNELS = 1
 SAMPLE_WIDTH = 2
 DEFAULT_SECONDS = 6
+TARGET_PEAK = 26000
+MAX_GAIN = 40.0
+MIN_PEAK_TO_BOOST = 80
 OUTPUT_PATH = Path(__file__).resolve().parent / "recordings" / "mic_test.wav"
 
 WAVE_FORMAT_PCM = 1
@@ -55,8 +58,29 @@ class WAVEHDR(ctypes.Structure):
     ]
 
 
+MAXPNAMELEN = 32
+
+
+class WAVEINCAPSW(ctypes.Structure):
+    _fields_ = [
+        ("wMid", wintypes.WORD),
+        ("wPid", wintypes.WORD),
+        ("vDriverVersion", wintypes.UINT),
+        ("szPname", wintypes.WCHAR * MAXPNAMELEN),
+        ("dwFormats", wintypes.DWORD),
+        ("wChannels", wintypes.WORD),
+        ("wReserved1", wintypes.WORD),
+    ]
+
+
 winmm.waveInGetNumDevs.restype = wintypes.UINT
 winmm.waveOutGetNumDevs.restype = wintypes.UINT
+winmm.waveInGetDevCapsW.argtypes = [
+    wintypes.UINT,
+    ctypes.POINTER(WAVEINCAPSW),
+    wintypes.UINT,
+]
+winmm.waveInGetDevCapsW.restype = wintypes.UINT
 
 winmm.waveInOpen.argtypes = [
     ctypes.POINTER(wintypes.HANDLE),
@@ -136,6 +160,19 @@ def pcm_format() -> WAVEFORMATEX:
 
 def list_devices() -> tuple[int, int]:
     return int(winmm.waveInGetNumDevs()), int(winmm.waveOutGetNumDevs())
+
+
+def microphone_names() -> list[str]:
+    names: list[str] = []
+    count = int(winmm.waveInGetNumDevs())
+    for index in range(count):
+        caps = WAVEINCAPSW()
+        result = winmm.waveInGetDevCapsW(index, ctypes.byref(caps), ctypes.sizeof(WAVEINCAPSW))
+        if result == MMSYSERR_NOERROR:
+            names.append(caps.szPname.strip() or f"Microphone {index}")
+        else:
+            names.append(f"Microphone {index}")
+    return names
 
 
 def record_seconds(seconds: float) -> bytes:
@@ -219,13 +256,40 @@ def play_wav(path: Path) -> None:
 def peak_amplitude(pcm: bytes) -> int:
     if not pcm:
         return 0
-    samples = memoryview(pcm).cast("h")
+    usable = pcm[: len(pcm) - (len(pcm) % SAMPLE_WIDTH)]
+    samples = memoryview(usable).cast("h")
     peak = 0
     for sample in samples:
         value = -sample if sample < 0 else sample
         if value > peak:
             peak = value
     return peak
+
+
+def amplify_pcm(pcm: bytes) -> tuple[bytes, float, int, int]:
+    """Raise a quiet recording toward a normal listening level."""
+    original_peak = peak_amplitude(pcm)
+    if original_peak < MIN_PEAK_TO_BOOST:
+        return pcm, 1.0, original_peak, original_peak
+
+    gain = TARGET_PEAK / original_peak
+    if gain <= 1.05:
+        return pcm, 1.0, original_peak, original_peak
+    gain = min(gain, MAX_GAIN)
+
+    usable = pcm[: len(pcm) - (len(pcm) % SAMPLE_WIDTH)]
+    source = memoryview(usable).cast("h")
+    boosted = bytearray(len(usable))
+    dest = memoryview(boosted).cast("h")
+    for index, sample in enumerate(source):
+        value = int(sample * gain)
+        if value > 32767:
+            value = 32767
+        elif value < -32768:
+            value = -32768
+        dest[index] = value
+    boosted_bytes = bytes(boosted)
+    return boosted_bytes, gain, original_peak, peak_amplitude(boosted_bytes)
 
 
 def parse_args() -> argparse.Namespace:
@@ -259,7 +323,10 @@ def main() -> int:
     inputs, outputs = list_devices()
     print("Reaper Step 1: microphone test")
     print(f"Microphones found: {inputs}")
+    for index, name in enumerate(microphone_names()):
+        print(f"  [{index}] {name}")
     print(f"Playback devices found: {outputs}")
+    print("Windows chooses the default microphone for this test.")
     print()
 
     if inputs < 1:
@@ -287,14 +354,21 @@ def main() -> int:
         print(f"FAIL: {error}")
         return 1
 
-    save_wav(OUTPUT_PATH, pcm)
-    peak = peak_amplitude(pcm)
-    duration = len(pcm) / (SAMPLE_RATE * CHANNELS * SAMPLE_WIDTH)
+    boosted, gain, original_peak, boosted_peak = amplify_pcm(pcm)
+    save_wav(OUTPUT_PATH, boosted)
+    duration = len(boosted) / (SAMPLE_RATE * CHANNELS * SAMPLE_WIDTH)
     print(f"Saved {duration:.1f} seconds of audio to {OUTPUT_PATH}")
-    print(f"Peak level: {peak} / 32767")
+    print(f"Original peak level: {original_peak} / 32767")
+    if gain > 1.0:
+        print(f"Raised quiet audio by {gain:.1f}x. Playback peak: {boosted_peak} / 32767")
+    else:
+        print(f"Playback peak level: {boosted_peak} / 32767")
 
-    if peak < 500:
-        print("The recording looks very quiet. Check that the right microphone is selected and not muted.")
+    if original_peak < MIN_PEAK_TO_BOOST:
+        print("FAIL: the recording is nearly silent. Check that the right microphone is selected and not muted.")
+        return 1
+    if original_peak < 500:
+        print("The microphone level was very low. Playback was boosted, but Windows mic volume may still need raising.")
 
     print("Playing the recording back...")
     try:
