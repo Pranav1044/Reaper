@@ -12,12 +12,12 @@ Do not put API keys, Spotify secrets, or other credentials in this file.
 | 2 | Wake word | Passed |
 | 3 | Speech to text | Passed |
 | 4 | Voice replies | Passed |
-| 5 | Intent routing | In progress. Fixes are on the Step 5 branch. Waiting for Pranav to confirm. |
+| 5 | Intent routing | Passed |
 | 6 | Spotify search and play | Not started |
 | 7 | Playback controls | Not started |
 | 8 | Silent auto-start | Not started |
 
-Current step: **5, intent routing**. Do not start Step 6 until Pranav confirms Step 5 passed.
+Current step: **5 passed**. Do not start Step 6 until Pranav asks for it.
 
 Repository: https://github.com/Pranav1044/Reaper
 
@@ -90,7 +90,6 @@ Pass: English and Hinglish phrases reach the same action.
 
 ## Known problems
 
-- Step 5 is not confirmed yet. The last laptop test failed on the first router. Later fixes and automated cases were added, but Pranav has not confirmed the retest.
 - Speech recognition often mishears the wake word as repair, rip, ripa, report, repeat, kripa, or kripya, and the Hindi forms रिपेयर, रिप, रिपोर्ट, कृपा, and कृपया.
 - Song names are often misheard. In Step 3, “Hope” was heard as “hop”, and “Mudda” was ranked behind “Munda”. The intended name did appear in the alternatives.
 - Gemini TTS can hang or take longer than 2 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
@@ -159,7 +158,7 @@ Pass: English and Hinglish phrases reach the same action.
 
 ### Song selection design for Step 6
 
-Do not build this until Step 5 is confirmed and Step 6 is requested.
+Do not build this until Step 6 is requested.
 
 - Remove `Reaper` and the command words, such as `gana chalao`, then split the rest into song and artist.
 - Search Spotify with each speech alternative and fuzzy-match the results against what was heard.
