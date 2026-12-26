@@ -43,12 +43,16 @@ A pass is English and Hinglish commands, with song names, coming out usably. Che
 ```powershell
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+copy config.example.json config.json
 python tts_test.py
 ```
 
-The first part needs internet. It plays the same Hinglish lines in four Edge voices, first in Roman and then in Devanagari. Press Enter before each voice. Then Reaper speaks the configured reply with the microphone off, and listens again afterwards.
+Paste your Gemini API key into `config.json` as `gemini_api_key`. That file is gitignored. Get a key from https://aistudio.google.com/apikey.
 
-A pass is a clear, natural Hinglish reply, while Reaper is not detected from its own voice. After you choose a voice and script, copy `config.example.json` to `config.json` if needed and set `tts_voice` and `tts_script`.
+The test plays the same short Hinglish replies in 3 Gemini voices and 2 styles. Press Enter before each pair. Common replies are cached as several audio variations. New text such as a song name is generated live, and falls back to edge-tts if Gemini is slow, fails, or hits quota.
+
+A pass is an energetic, expressive reply, while Reaper is not detected from its own voice. After you choose, set `tts_voice` and `tts_style` in `config.json`.
+
 
 
 

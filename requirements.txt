@@ -5,3 +5,4 @@ pywin32==312
 comtypes==1.5.1
 edge-tts==7.4.3
 just-playback==1.0.0
+google-genai==3.12.0
