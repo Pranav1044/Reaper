@@ -113,7 +113,7 @@ python reaper_test.py --check
 
 `python reaper_test.py --check` runs the automated checks. It does not need a microphone and does not create a scheduled task.
 
-The main app listens for `Reaper` with the offline detector. Do not press Enter. No console window should appear. Say a command in the same sentence, or say `Reaper`, pause, then say the command. Follow-up questions still need no Enter and no `Reaper`.
+The main app listens for `Reaper` with the offline detector. Do not press Enter. No console window should appear. `pythonw.exe` does not show under Task Manager Apps. Open Details and look for `pythonw.exe`. If it is missing, Reaper is not running. Check `logs/reaper.log`. Say a command in the same sentence, or say `Reaper`, pause, then say the command. Follow-up questions still need no Enter and no `Reaper`.
 
 `Reaper band ho jao`, `Reaper stop`, or `Reaper so jao` puts Reaper to sleep. It says `Ji sir, main so rahi hoon` and then ignores everything except a wake-up command. `Reaper shuru ho jao`, `Reaper start`, or `Reaper jaag jao` wakes it and it says `Ji sir, main sun rahi hoon`. `Reaper bilkul band ho jao` or `Reaper exit` closes it.
 

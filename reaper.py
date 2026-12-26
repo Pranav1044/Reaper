@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -234,23 +236,31 @@ class ReaperApp:
         if not text:
             return
         self.log(f"speak {text}")
-        try:
-            if self.voice is None:
-                from core.voice import VoiceReply
 
-                self.voice = VoiceReply(self.settings)
-            self.voice.speak(text)
-        except Exception as error:
-            self.log(f"speak failed: {error}")
-            if important:
-                try:
-                    import pyttsx3
+        def run_speak() -> None:
+            try:
+                if self.voice is None:
+                    from core.voice import VoiceReply
 
-                    engine = pyttsx3.init("sapi5")
-                    engine.say(text)
-                    engine.runAndWait()
-                except Exception as fallback_error:
-                    self.log(f"offline speak failed: {fallback_error}")
+                    self.voice = VoiceReply(self.settings)
+                self.voice.speak(text)
+            except Exception as error:
+                self.log(f"speak failed: {error}")
+                if important:
+                    try:
+                        import pyttsx3
+
+                        engine = pyttsx3.init("sapi5")
+                        engine.say(text)
+                        engine.runAndWait()
+                    except Exception as fallback_error:
+                        self.log(f"offline speak failed: {fallback_error}")
+
+        worker = threading.Thread(target=run_speak, daemon=True)
+        worker.start()
+        worker.join(12)
+        if worker.is_alive():
+            self.log("speak timed out")
 
     def music(self) -> SpotifyClient:
         if self.client is None:
@@ -268,6 +278,7 @@ class ReaperApp:
             if self.mic_spoken:
                 self.log("microphone recovered")
             self.mic_spoken = False
+            self.log("listening")
             return True
         except Exception as error:
             self.log(f"microphone open failed: {error}")
@@ -580,7 +591,7 @@ class ReaperApp:
             write_log("second instance ignored")
             return 0
         try:
-            self.log("reaper starting")
+            self.log(f"reaper starting pid={os.getpid()}")
             try:
                 self.engine = WakeWordEngine(SAMPLE_RATE)
             except Exception as error:
