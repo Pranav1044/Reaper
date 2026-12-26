@@ -24,7 +24,15 @@ TEST_PHRASES = (
 )
 
 
-def show_results(results: dict[str, list[dict[str, Any]]]) -> None:
+def show_results(results: dict[str, list[dict[str, Any]]], verbose: bool = False) -> None:
+    save_alternatives(ALTERNATIVES_PATH, results)
+    if not all_transcripts(results):
+        print("FAIL: neither language setting understood the command.")
+        return
+    if not verbose:
+        heard = all_transcripts(results)
+        print("Heard: " + " | ".join(heard[:2]))
+        return
     for language in ("en-IN", "hi-IN"):
         alternatives = results.get(language) or []
         print(f"{language} alternatives:")
@@ -38,25 +46,20 @@ def show_results(results: dict[str, list[dict[str, Any]]]) -> None:
                 print(f"  {index}. {transcript}")
             else:
                 print(f"  {index}. {transcript}  (confidence {confidence})")
-
-    save_alternatives(ALTERNATIVES_PATH, results)
     print(f"Kept alternatives: {ALTERNATIVES_PATH}")
-    if not all_transcripts(results):
-        print("FAIL: neither language setting understood the command.")
 
 
-def test_wav(path: Path) -> int:
-    print(f"File: {path}")
+def test_wav(path: Path, verbose: bool = False) -> int:
     try:
         results = transcribe_wav(path)
     except RuntimeError as error:
         print(f"FAIL: {error}")
         return 1
-    show_results(results)
+    show_results(results, verbose)
     return 0 if all_transcripts(results) else 1
 
 
-def test_microphone(seconds: float) -> int:
+def test_microphone(seconds: float, verbose: bool = False) -> int:
     if sys.platform != "win32":
         print("This speech-to-text test is for Windows.")
         return 1
@@ -66,13 +69,7 @@ def test_microphone(seconds: float) -> int:
         print("FAIL: No microphone was found. Plug in or enable a mic, then run this test again.")
         return 1
 
-    print("Reaper Step 3: speech-to-text test")
-    print("Speak one command after the prompt. Try these:")
-    for phrase in TEST_PHRASES:
-        print(f"  {phrase}")
-    print("The test prints every en-IN and hi-IN alternative, without translating.")
-    print("Press Ctrl+C to stop.")
-    print()
+    print("Say one command after the prompt. Ctrl+C stops.")
 
     try:
         while True:
@@ -84,13 +81,12 @@ def test_microphone(seconds: float) -> int:
             pcm = record_seconds(seconds)
             boosted, _gain, original_peak, _boosted_peak = amplify_pcm(pcm)
             save_wav(OUTPUT_PATH, boosted)
-            print(f"Original peak level: {original_peak} / 32767")
+            if verbose:
+                print(f"Original peak level: {original_peak} / 32767")
             results = transcribe_wav(OUTPUT_PATH)
-            show_results(results)
-            print()
+            show_results(results, verbose)
     except KeyboardInterrupt:
-        print()
-        print("Stopped. Check whether the song name you said appears in any alternative.")
+        print("PASS: speech-to-text test stopped.")
         return 0
     except RuntimeError as error:
         print(f"FAIL: {error}")
@@ -100,6 +96,7 @@ def test_microphone(seconds: float) -> int:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Test online speech to text for Reaper commands.")
     parser.add_argument("--wav", type=Path, help="Optional WAV file to transcribe instead of the microphone.")
+    parser.add_argument("--verbose", action="store_true", help="Print every speech alternative.")
     parser.add_argument(
         "--seconds",
         type=float,
@@ -112,11 +109,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if args.wav is not None:
-        return test_wav(args.wav)
+        return test_wav(args.wav, args.verbose)
     if args.seconds <= 0:
         print("Recording length must be greater than 0 seconds.")
         return 1
-    return test_microphone(args.seconds)
+    return test_microphone(args.seconds, args.verbose)
 
 
 if __name__ == "__main__":

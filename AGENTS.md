@@ -1,10 +1,9 @@
 # Agent rules for Reaper
 
-- Read `docs/PRD.md` and `PROGRESS.md` first.
-- Do only the step Pranav asks for.
-- Wait for Pranav's confirmation before starting the next step.
+- Read `docs/PRD.md` and `PROGRESS.md` first. If they differ, follow `PROGRESS.md`.
+- Do only the step Pranav asks for, then wait for confirmation.
 - Ask before adding libraries or changing Windows settings.
-- Update `PROGRESS.md` after each passed step.
-- Never save API keys or passwords in the repo.
-- Where `PROGRESS.md` records a later decision that differs from the PRD, follow `PROGRESS.md`.
-- Every new question must use the shared waiter in `core/ask.py`. Speak the question, then listen at once with no Enter and no `Reaper`.
+- Never save API keys, passwords, or `config.json` in the repo.
+- Every new question must use `core/ask.py`. Speak, then listen with no Enter and no `Reaper`.
+- Read only the files needed for the task. Search large files instead of opening them fully.
+- Do not print full logs or whole files back to Pranav. Keep replies brief.

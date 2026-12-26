@@ -1007,6 +1007,7 @@ def test_microphone(seconds: float) -> int:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Test pause, resume, next, and previous.")
     parser.add_argument("--check", action="store_true", help="Run the automated Step 7 checks.")
+    parser.add_argument("--verbose", action="store_true", help="Print every automated check.")
     parser.add_argument("--live", action="store_true", help="Play one song and send each control.")
     parser.add_argument("--session", action="store_true", help="Print the current Windows media session.")
     parser.add_argument("--text", help="Route one typed phrase. Add --play to run the control.")
@@ -1023,7 +1024,10 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if args.check:
-        return run_checks()
+        from core.check_output import quiet_checks
+
+        with quiet_checks(args.verbose):
+            return run_checks()
     if args.session:
         print(session_label())
         return 0
@@ -1034,7 +1038,10 @@ def main() -> int:
     if args.seconds <= 0:
         print("Recording length must be greater than 0 seconds.")
         return 1
-    check_status = run_checks()
+    from core.check_output import quiet_checks
+
+    with quiet_checks(args.verbose):
+        check_status = run_checks()
     if check_status != 0:
         return check_status
     print()

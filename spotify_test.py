@@ -634,6 +634,7 @@ def test_microphone(seconds: float) -> int:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Test song play on YouTube Music.")
     parser.add_argument("--check", action="store_true", help="Run the automated checks.")
+    parser.add_argument("--verbose", action="store_true", help="Print every automated check.")
     parser.add_argument("--experiment", action="store_true", help="Choose songs for the same 5 songs.")
     parser.add_argument("--controls", action="store_true", help="Test media keys with YouTube Music.")
     parser.add_argument("--ads", action="store_true", help="Play one song and watch for a real YouTube Music ad.")
@@ -663,7 +664,10 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if args.check:
-        return run_checks()
+        from core.check_output import quiet_checks
+
+        with quiet_checks(args.verbose):
+            return run_checks()
     if args.experiment:
         return run_experiment(open_browser=not args.no_open)
     if args.controls:
@@ -679,7 +683,10 @@ def main() -> int:
     if args.seconds <= 0:
         print("Recording length must be greater than 0 seconds.")
         return 1
-    check_status = run_checks()
+    from core.check_output import quiet_checks
+
+    with quiet_checks(args.verbose):
+        check_status = run_checks()
     if check_status != 0:
         return check_status
     print()

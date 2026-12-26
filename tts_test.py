@@ -75,6 +75,7 @@ def speak_line(voice: VoiceReply, kind: str, text: str) -> str:
 
 
 def main() -> int:
+    verbose = "--verbose" in sys.argv
     if sys.platform != "win32":
         print("This voice-reply test is for Windows.")
         return 1
@@ -87,40 +88,31 @@ def main() -> int:
         print("FAIL: No microphone was found. Plug in or enable a mic, then run this test again.")
         return 1
 
-    print("Reaper Step 4: Gemini voice-reply test")
     settings = ensure_local_config()
     voice = VoiceReply(settings)
     voice = require_api_key(voice)
     if voice is None:
         return 1
 
-    print(f"Voice: {voice.voice}")
-    print(f"Style: {voice.style}")
-    print("Cached audio from any other voice has been removed.")
-    print("The microphone stays off while Reaper is speaking.")
-    print("Stay quiet and do not say Reaper.")
-    print()
+    if verbose:
+        print(f"Voice: {voice.voice}")
+        print(f"Style: {voice.style}")
 
     try:
-        print("Preparing one cached version of each reply...", flush=True)
         for kind, text in TEST_LINES:
             if kind == "cached":
-                saved = voice.pregenerate_line(text, limit=1)
-                if saved:
-                    print(f"  Ready to play '{text}'.", flush=True)
-                else:
-                    print(f"  No Gemini cache for '{text}'. The test will use a fallback voice.", flush=True)
-        print("Playing the test lines...", flush=True)
+                voice.pregenerate_line(text, limit=1)
         for kind, text in TEST_LINES:
-            speak_line(voice, kind, text)
+            if verbose:
+                speak_line(voice, kind, text)
+            else:
+                voice.speak(text)
             time.sleep(0.4)
 
-        print("Saving the remaining cached variations...", flush=True)
         for kind, text in TEST_LINES:
             if kind == "cached":
                 voice.pregenerate_line(text)
 
-        print("Reply finished. Listening again to catch a false wake-up...")
         detected, heard = listen_after_reply()
     except KeyboardInterrupt:
         print()
@@ -132,17 +124,14 @@ def main() -> int:
     finally:
         voice.stop()
 
-    if heard:
+    if verbose and heard:
         print("Heard after the reply: " + " | ".join(heard))
-    else:
-        print("Heard after the reply: (nothing recognized as speech)")
 
     if detected:
         print("FAIL: Reaper was detected after its own reply.")
         return 1
 
-    print("PASS if the three lines sounded cheerful and natural, and Reaper was not detected.")
-    print("To change the voice later, edit tts_voice in config.json.")
+    print("PASS: voice test finished. Confirm the replies sounded natural.")
     return 0
 
 

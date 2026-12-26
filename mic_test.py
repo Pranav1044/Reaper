@@ -307,6 +307,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Start recording immediately, without waiting for Enter.",
     )
+    parser.add_argument("--verbose", action="store_true", help="Print device and level details.")
     return parser.parse_args()
 
 
@@ -321,13 +322,14 @@ def main() -> int:
         return 1
 
     inputs, outputs = list_devices()
-    print("Reaper Step 1: microphone test")
-    print(f"Microphones found: {inputs}")
-    for index, name in enumerate(microphone_names()):
-        print(f"  [{index}] {name}")
-    print(f"Playback devices found: {outputs}")
-    print("Windows chooses the default microphone for this test.")
-    print()
+    if args.verbose:
+        print("Reaper Step 1: microphone test")
+        print(f"Microphones found: {inputs}")
+        for index, name in enumerate(microphone_names()):
+            print(f"  [{index}] {name}")
+        print(f"Playback devices found: {outputs}")
+        print("Windows chooses the default microphone for this test.")
+        print()
 
     if inputs < 1:
         print("FAIL: No microphone was found. Plug in or enable a mic, then run this test again.")
@@ -336,10 +338,7 @@ def main() -> int:
         print("FAIL: No speaker or playback device was found. Enable sound output, then run this test again.")
         return 1
 
-    print("When recording starts, say one clear sentence, for example:")
-    print('  "Reaper, this is a microphone test."')
-    print(f"Recording lasts {args.seconds:g} seconds, then the clip plays back.")
-    print()
+    print("Say one sentence after the prompt.")
 
     if not args.skip_prompt:
         try:
@@ -348,6 +347,7 @@ def main() -> int:
             print("No keyboard input was available, so recording will start now.")
 
     print("Recording... speak now.")
+    verbose = args.verbose
     try:
         pcm = record_seconds(args.seconds)
     except RuntimeError as error:
@@ -357,30 +357,29 @@ def main() -> int:
     boosted, gain, original_peak, boosted_peak = amplify_pcm(pcm)
     save_wav(OUTPUT_PATH, boosted)
     duration = len(boosted) / (SAMPLE_RATE * CHANNELS * SAMPLE_WIDTH)
-    print(f"Saved {duration:.1f} seconds of audio to {OUTPUT_PATH}")
-    print(f"Original peak level: {original_peak} / 32767")
-    if gain > 1.0:
-        print(f"Raised quiet audio by {gain:.1f}x. Playback peak: {boosted_peak} / 32767")
-    else:
-        print(f"Playback peak level: {boosted_peak} / 32767")
+    if verbose:
+        print(f"Saved {duration:.1f} seconds of audio to {OUTPUT_PATH}")
+        print(f"Original peak level: {original_peak} / 32767")
+        if gain > 1.0:
+            print(f"Raised quiet audio by {gain:.1f}x. Playback peak: {boosted_peak} / 32767")
+        else:
+            print(f"Playback peak level: {boosted_peak} / 32767")
 
     if original_peak < MIN_PEAK_TO_BOOST:
         print("FAIL: the recording is nearly silent. Check that the right microphone is selected and not muted.")
         return 1
-    if original_peak < 500:
+    if verbose and original_peak < 500:
         print("The microphone level was very low. Playback was boosted, but Windows mic volume may still need raising.")
 
-    print("Playing the recording back...")
+    if verbose:
+        print("Playing the recording back...")
     try:
         play_wav(OUTPUT_PATH)
     except RuntimeError as error:
         print(f"FAIL: playback failed: {error}")
         return 1
 
-    print()
-    print("PASS if you heard your own sentence clearly.")
-    print("FAIL if the clip is silent, cut off, badly distorted, or from the wrong device.")
-    print("Stop here and confirm the result before Step 2.")
+    print("PASS: recording played back. Confirm you heard the sentence.")
     return 0
 
 
