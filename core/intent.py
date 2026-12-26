@@ -15,7 +15,7 @@ from core.speech_to_text import LANGUAGES
 DEFAULT_COMMANDS_FILE = "commands.json"
 PUNCTUATION = re.compile(r"[^\w\s\u0900-\u097F]+", re.UNICODE)
 SPACES = re.compile(r"\s+")
-CONTROL_ORDER = ("pause", "resume", "stop", "next", "previous")
+CONTROL_ORDER = ("pause", "resume", "stop", "exit", "wake", "next", "previous")
 
 
 @dataclass
@@ -135,6 +135,11 @@ def command_follows(remainder: str, commands: dict[str, Any]) -> bool:
     if not remainder:
         return False
     for intent in (*CONTROL_ORDER, "wrong_song", "forget_song", "play"):
+        if intent == "wake":
+            phrases = intent_phrases(commands, "wake")
+            if remainder in phrases:
+                return True
+            continue
         if first_phrase(remainder, intent_phrases(commands, intent)):
             return True
         if intent in {"next", "previous"} and has_song_word(remainder, commands):
@@ -267,7 +272,7 @@ def route_text(
             ignored=True,
         )
 
-    for intent in ("pause", "resume", "stop", "wrong_song", "forget_song"):
+    for intent in ("pause", "resume", "exit", "stop", "wrong_song", "forget_song"):
         phrase = first_phrase(remainder, intent_phrases(catalog, intent))
         if phrase:
             spec = intent_spec(catalog, intent)
@@ -388,7 +393,7 @@ def route_alternatives(
             intents.append(label)
 
     chosen = matches[0]
-    for intent in ("stop", "forget_song", "wrong_song"):
+    for intent in ("exit", "stop", "forget_song", "wrong_song"):
         preferred = next((match for match in matches if match.intent == intent), None)
         if preferred is not None:
             chosen = preferred

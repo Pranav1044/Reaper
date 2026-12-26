@@ -102,6 +102,27 @@ Song memory: the first request for an unsaved song asks which artist. After that
 
 A pass is pause, resume, next, and previous working by voice, in English and Hinglish, on the song that is playing. The which-one answer also works with no Enter and no Reaper. The first play of an unsaved song asks, and the second play does not.
 
+## Step 8: silent auto-start
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python reaper_test.py --check
+.\.venv\Scripts\pythonw.exe reaper.py
+```
+
+`python reaper_test.py --check` runs the automated checks. It does not need a microphone and does not create a scheduled task.
+
+The main app listens for `Reaper` with the offline detector. Do not press Enter. No console window should appear. `pythonw.exe` does not show under Task Manager Apps. Open Details and look for `pythonw.exe`. If it is missing, Reaper is not running. Check `logs/reaper.log`. Say a command in the same sentence, or say `Reaper`, pause, then say the command. Follow-up questions still need no Enter and no `Reaper`.
+
+`Reaper band ho jao`, `Reaper stop`, `Reaper so jao`, or `Reaper sleep` puts Reaper to sleep. It says `Ji sir, main so rahi hoon` and then ignores everything except a wake-up command. `Reaper shuru ho jao`, `Reaper start`, `Reaper jaag jao`, or `Reaper on` wakes it and it says `Ji sir, main sun rahi hoon`. `Reaper bilkul band ho jao`, `Reaper exit`, or `Reaper off` closes it.
+
+Wake sensitivity is in `config.json`: `wake_min_confidence`, `wake_min_speech_ms`, and `wake_min_peak`. Rejected wake-ups are written to `logs/reaper.log` as `false_wake`. Errors go to that log. Important errors are spoken. If no valid command follows, Reaper stays silent.
+
+Auto-start is not turned on until you approve it. After approval, `python autostart.py --install` creates a Task Scheduler task named `Reaper` that starts `pythonw.exe` at login. `python autostart.py --remove` deletes that task.
+
+A pass is: 5 minutes of normal talking and music with no response, then sleep, wake, and exit. Report any false trigger or missed command from `logs/reaper.log`.
+
 
 
 

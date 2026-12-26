@@ -184,8 +184,36 @@
         "shut down",
         "band ho jao",
         "band ho ja",
+        "so jao",
+        "sleep",
         "बंद हो जाओ",
-        "बंद हो जा"
+        "बंद हो जा",
+        "सो जाओ"
+      ]
+    },
+    "exit": {
+      "action": "exit",
+      "phrases": [
+        "bilkul band ho jao",
+        "bilkul band ho ja",
+        "exit",
+        "off",
+        "बिल्कुल बंद हो जाओ",
+        "एग्जिट"
+      ]
+    },
+    "wake": {
+      "action": "wake",
+      "phrases": [
+        "shuru ho jao",
+        "shuru ho ja",
+        "jaag jao",
+        "jag jao",
+        "start",
+        "on",
+        "शुरू हो जाओ",
+        "जाग जाओ",
+        "स्टार्ट"
       ]
     },
     "next": {

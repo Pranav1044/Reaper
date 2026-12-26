@@ -4,9 +4,9 @@ If this file differs from `docs/PRD.md`, follow this file. No keys or passwords 
 
 ## Current state
 
-Steps 1-7 passed. Next is Step 8. Do not start Step 8 until Pranav asks. Do not merge until Pranav asks.
+Steps 1-7 passed. Step 8 is built and waiting for Pranav's laptop test. Do not merge until Pranav asks. Do not create the login task until Pranav approves.
 
-Current branch: `cursor/reaper-token-usage-104d`
+Current branch: `cursor/reaper-step8-silent-35e6`
 
 ## Decisions
 
@@ -23,13 +23,13 @@ Current branch: `cursor/reaper-token-usage-104d`
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python controls_test.py --check
-python controls_test.py
+python reaper_test.py --check
+.\.venv\Scripts\pythonw.exe reaper.py
 ```
 
 `config.json` is local. Copy `config.example.json` if needed. `--check` prints only failures and one summary line. `--verbose` prints each case.
 
-Play a song, then say a control command that starts with Reaper. If Reaper asks a question, answer immediately. `python spotify_test.py --check` and `python intent_test.py --check` still cover play and routing.
+The main app listens for Reaper with no Enter and no console. Say `Reaper stop` or `Reaper band ho jao` to close it. `python autostart.py` shows the login command and does not change Windows.
 
 ## Open bugs
 
@@ -40,7 +40,7 @@ Play a song, then say a control command that starts with Reaper. If Reaper asks 
 
 ## Untested
 
-- Step 8 silent auto-start and continuous `Reaper` listening: untested.
+- Step 8 silent auto-start and continuous `Reaper` listening: built, laptop test not confirmed. Login task is not created.
 - Spotify play: untested, and off until Premium.
 - Volume, app control, and chat: untested.
 - This Cloud Agent VM has no microphone and often cannot start YouTube Music playback. Laptop results are the confirmation.

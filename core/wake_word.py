@@ -64,6 +64,21 @@ def result_text(payload: str) -> str:
     return str(data.get("text") or data.get("partial") or "").strip()
 
 
+def wake_confidence(payload: str, wake_forms: set[str]) -> float | None:
+    data = json.loads(payload)
+    scores: list[float] = []
+    for item in data.get("result") or []:
+        word = str(item.get("word") or "").strip("[]")
+        if word in wake_forms or word.lower() in wake_forms:
+            try:
+                scores.append(float(item.get("conf")))
+            except (TypeError, ValueError):
+                continue
+    if not scores:
+        return None
+    return max(scores)
+
+
 def text_has_wake_word(text: str, wake_forms: set[str] | None = None) -> bool:
     forms = wake_forms or {"reaper", "रीपर"}
     words = [part.strip("[]") for part in text.split()]
@@ -75,9 +90,14 @@ class WakeWordEngine:
     def __init__(self, sample_rate: int = SAMPLE_RATE) -> None:
         SetLogLevel(-1)
         ensure_models()
+        self.sample_rate = sample_rate
+        self._models: dict[str, Model] = {}
         self._recognizers: list[tuple[dict, KaldiRecognizer]] = []
+        self.last_confidence: float | None = None
+        self.last_text = ""
         for spec in MODEL_SPECS:
             model = Model(str(model_dir(spec["name"])))
+            self._models[spec["name"]] = model
             recognizer = KaldiRecognizer(model, sample_rate, spec["grammar"])
             recognizer.SetWords(True)
             self._recognizers.append((spec, recognizer))
@@ -85,15 +105,22 @@ class WakeWordEngine:
     def accept(self, chunk: bytes) -> tuple[bool, list[str]]:
         detected = False
         heard: list[str] = []
+        self.last_confidence = None
+        self.last_text = ""
         for spec, recognizer in self._recognizers:
             if not recognizer.AcceptWaveform(chunk):
                 continue
-            text = result_text(recognizer.Result())
+            payload = recognizer.Result()
+            text = result_text(payload)
             if not text:
                 continue
             heard.append(f"{spec['label']}: {text}")
             if text_has_wake_word(text, spec["wake_forms"]):
                 detected = True
+                self.last_text = text
+                confidence = wake_confidence(payload, spec["wake_forms"])
+                if confidence is not None:
+                    self.last_confidence = confidence
         return detected, heard
 
     def finish(self) -> tuple[bool, list[str]]:
@@ -108,6 +135,30 @@ class WakeWordEngine:
                 detected = True
         return detected, heard
 
+    def partial_wake(self) -> bool:
+        """True when a live partial result already contains the wake word."""
+        for spec, recognizer in self._recognizers:
+            text = result_text(recognizer.PartialResult())
+            if text and text_has_wake_word(text, spec["wake_forms"]):
+                return True
+        return False
+
+    def offline_texts(self, pcm: bytes) -> list[str]:
+        """Recognize speech offline. This does not use the internet."""
+        texts: list[str] = []
+        for spec in MODEL_SPECS:
+            model = self._models.get(spec["name"])
+            if model is None:
+                continue
+            recognizer = KaldiRecognizer(model, self.sample_rate)
+            recognizer.AcceptWaveform(pcm)
+            text = result_text(recognizer.FinalResult())
+            if text and text not in texts:
+                texts.append(text)
+        return texts
+
     def reset(self) -> None:
+        self.last_confidence = None
+        self.last_text = ""
         for _, recognizer in self._recognizers:
             recognizer.Reset()
