@@ -14,6 +14,8 @@ python -m venv .venv
 python mic_test.py
 ```
 
-Speak one clear sentence when asked. The same sentence should play back through your speakers.
+If you already cloned the repo, pull the latest microphone-test fix first, then run `python mic_test.py` again.
 
-A pass is a recording you can understand, with your words intact. Then confirm before Step 2.
+Speak one clear sentence when asked. The same sentence should play back through your speakers at a normal listening level.
+
+A pass is a recording you can understand, with your words intact and loud enough to hear clearly. Then confirm before Step 2.
