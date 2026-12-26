@@ -268,8 +268,15 @@ def connect_client() -> SpotifyClient:
 def play_song(client: SpotifyClient, query: str, open_browser: bool, queries: list[str] | None = None) -> int:
     print(f"Play query: {query or '(none)'}")
     if not (query or queries):
-        speak_or_print("Kaunsa gaana, sir?")
-        return 0
+        from core.ask import ask_song_name
+
+        answered = ask_song_name(speak=speak_or_print)
+        song = str(answered.get("heard") or "").strip()
+        if answered.get("action") != "song" or not song:
+            print(f"No song played: {answered.get('reply') or answered.get('action')}")
+            return 0
+        query = song
+        queries = [song]
     try:
         result = client.play_query_with_choice(
             query,
@@ -494,8 +501,10 @@ def test_text(text: str, play: bool) -> int:
         print("Ignored: wake word was not heard.")
         return 0
     if result.needs_song:
-        speak_or_print(result.reply or "Kaunsa gaana, sir?")
-        return 0
+        if not play:
+            print("Would ask Kaunsa gaana, sir? and wait for the answer.")
+            return 0
+        return play_song(connect_client(), "", open_browser=True, queries=[])
     if result.intent in {"pause", "resume", "next", "previous"}:
         if not play:
             print(f"Would send the Windows media key for {result.intent}.")
@@ -585,7 +594,7 @@ def test_microphone(seconds: float) -> int:
                 print("Stopping Reaper.")
                 return 0
             if routed.needs_song:
-                speak_or_print(routed.reply or "Kaunsa gaana, sir?")
+                play_song(client, "", open_browser=True, queries=[])
                 print()
                 continue
             if routed.intent in {"pause", "resume", "next", "previous"}:

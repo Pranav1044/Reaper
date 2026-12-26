@@ -427,11 +427,11 @@ def run_checks() -> int:
         speak=speak,
         commands=commands,
     )
-    if timed.get("action") == "timeout" and timed.get("track") is None:
-        print("  PASS: 8 seconds of silence stops waiting")
+    if timed.get("action") == "timeout" and timed.get("track") is None and "Theek hai sir" in spoken:
+        print("  PASS: 8 seconds of silence says Theek hai sir and stops waiting")
     else:
         failed += 1
-        print(f"  FAIL: timeout result {timed}")
+        print(f"  FAIL: timeout result {timed} spoken={spoken}")
 
     cancelled = resolve_choice(
         choice,
@@ -669,6 +669,84 @@ def run_checks() -> int:
         failed += 1
         print(f"  FAIL: rejected artist was offered first as {first_artist!r}")
 
+    print("Checking the shared question waiter...")
+    from core.ask import ask_did_you_mean, ask_song_name, ask_yes_no
+
+    song_answer = ask_song_name(
+        speak=speak,
+        listen=lambda: {"status": "heard", "transcripts": ["Hope"]},
+        commands=commands,
+    )
+    if song_answer.get("action") == "song" and song_answer.get("heard") == "hope":
+        print("  PASS: play song with no name waits, then accepts the song name")
+    else:
+        failed += 1
+        print(f"  FAIL: song name answer {song_answer}")
+
+    silent_song = ask_song_name(
+        speak=speak,
+        listen=lambda: {"status": "timeout", "transcripts": []},
+        commands=commands,
+    )
+    if silent_song.get("action") == "timeout" and silent_song.get("reply") == "Theek hai sir":
+        print("  PASS: silence after Kaunsa gaana says Theek hai sir and does nothing")
+    else:
+        failed += 1
+        print(f"  FAIL: silent song question {silent_song}")
+
+    cancelled_song = ask_song_name(
+        speak=speak,
+        listen=lambda: {"status": "heard", "transcripts": ["rehne do"]},
+        commands=commands,
+    )
+    if cancelled_song.get("action") == "cancel":
+        print("  PASS: rehne do ends Kaunsa gaana")
+    else:
+        failed += 1
+        print(f"  FAIL: cancel song question {cancelled_song}")
+
+    unclear_song = ask_song_name(
+        speak=speak,
+        listen=lambda: {"status": "heard", "transcripts": ["maybe later"]},
+        commands=commands,
+    )
+    if unclear_song.get("action") == "unclear" and unclear_song.get("attempts") == 2:
+        print("  PASS: unclear song answer is not treated as a song or a new command")
+    else:
+        failed += 1
+        print(f"  FAIL: unclear song question {unclear_song}")
+
+    yes = ask_yes_no(
+        "Band karun, sir?",
+        speak=speak,
+        listen=lambda: {"status": "heard", "transcripts": ["ji kar do"]},
+        commands=commands,
+    )
+    no = ask_yes_no(
+        "Delete karun, sir?",
+        speak=speak,
+        listen=lambda: {"status": "heard", "transcripts": ["mat karo"]},
+        commands=commands,
+    )
+    if yes.get("action") == "yes" and no.get("action") == "no":
+        print("  PASS: haan ji kar do and nahi mat karo answer a confirmation")
+    else:
+        failed += 1
+        print(f"  FAIL: confirmation answers yes={yes} no={no}")
+
+    meant = ask_did_you_mean(
+        "Hope",
+        "XXXTENTACION",
+        speak=speak,
+        listen=lambda: {"status": "heard", "transcripts": ["haan"]},
+        commands=commands,
+    )
+    if meant.get("action") == "yes":
+        print("  PASS: Did you mean waits and accepts haan")
+    else:
+        failed += 1
+        print(f"  FAIL: did you mean {meant}")
+
     print("Checking control replies...")
     replies = commands.get("replies") or {}
     for key in ("paused", "resumed", "next", "previous", "control_failed"):
@@ -697,8 +775,15 @@ def connect_client() -> SpotifyClient:
 def play_query(client: SpotifyClient, query: str, queries: list[str] | None = None) -> int:
     print(f"Play query: {query or '(none)'}")
     if not (query or queries):
-        speak_or_print("Kaunsa gaana, sir?")
-        return 0
+        from core.ask import ask_song_name
+
+        answered = ask_song_name(speak=speak_or_print)
+        song = str(answered.get("heard") or "").strip()
+        if answered.get("action") != "song" or not song:
+            print(f"No song played: {answered.get('reply') or answered.get('action')}")
+            return 0
+        query = song
+        queries = [song]
     try:
         result = client.play_query_with_choice(
             query,
@@ -804,8 +889,10 @@ def test_text(text: str, play: bool) -> int:
         print("Ignored: wake word was not heard.")
         return 0
     if result.needs_song:
-        speak_or_print(result.reply or "Kaunsa gaana, sir?")
-        return 0
+        if not play:
+            print("Would ask Kaunsa gaana, sir? and wait for the answer.")
+            return 0
+        return play_query(connect_client(), "", queries=[])
     if result.intent in CONTROL_INTENTS:
         if not play:
             print(f"Would run playback control {result.intent}.")
@@ -882,7 +969,7 @@ def test_microphone(seconds: float) -> int:
                 print("Stopping Reaper.")
                 return 0
             if routed.needs_song:
-                speak_or_print(routed.reply or "Kaunsa gaana, sir?")
+                play_query(client, "", queries=[])
                 print()
                 continue
             if routed.intent in CONTROL_INTENTS:

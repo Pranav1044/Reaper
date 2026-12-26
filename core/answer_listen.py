@@ -97,69 +97,7 @@ def resolve_choice(
     speak: SpeakFn | None = None,
     commands: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Ask which song, listen at once, and retry once if the answer is unclear."""
-    catalog = commands or load_commands()
-    hear = listen or listen_for_speech
-    say = speak or (lambda _text: None)
-    question = decision.reply
-    attempts = 0
+    """Ask which song through the shared question waiter."""
+    from core.ask import resolve_choice as ask_choice
 
-    while attempts < 2:
-        attempts += 1
-        if question:
-            say(question)
-        heard = hear()
-        status = str(heard.get("status") or "")
-        transcripts = [str(item) for item in heard.get("transcripts") or [] if str(item).strip()]
-        if status == "timeout" or not transcripts:
-            reply = reply_text(catalog, "choice_timeout") or "Theek hai sir"
-            return {
-                "action": "timeout",
-                "track": None,
-                "reply": reply,
-                "transcripts": transcripts,
-                "attempts": attempts,
-            }
-        answer = interpret_answer(transcripts, decision, catalog)
-        if answer == "cancel" or answer == "no":
-            reply = reply_text(catalog, "choice_cancelled") or "Theek hai sir"
-            return {
-                "action": "cancel",
-                "track": None,
-                "reply": reply,
-                "transcripts": transcripts,
-                "attempts": attempts,
-            }
-        if isinstance(answer, Track):
-            return {
-                "action": "play",
-                "track": answer,
-                "reply": "",
-                "transcripts": transcripts,
-                "attempts": attempts,
-            }
-        if isinstance(answer, str) and answer.startswith("artist:"):
-            return {
-                "action": "other_artist",
-                "track": None,
-                "artist": answer.split(":", 1)[1].strip(),
-                "reply": "",
-                "transcripts": transcripts,
-                "attempts": attempts,
-            }
-        if attempts >= 2:
-            reply = reply_text(catalog, "choice_cancelled") or "Theek hai sir"
-            return {
-                "action": "unclear",
-                "track": None,
-                "reply": reply,
-                "transcripts": transcripts,
-                "attempts": attempts,
-            }
-    return {
-        "action": "unclear",
-        "track": None,
-        "reply": reply_text(catalog, "choice_cancelled") or "Theek hai sir",
-        "transcripts": [],
-        "attempts": attempts,
-    }
+    return ask_choice(decision, listen=listen, speak=speak, commands=commands)

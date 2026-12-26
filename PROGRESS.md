@@ -218,7 +218,7 @@ python controls_test.py --live
 python controls_test.py
 ```
 
-`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which artist, answer immediately with the artist name, `first` / `pehla` / `pahla` / `pehle wala`, or `second` / `doosra` / `dusra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` forgets that song, stops it, and asks again without offering the rejected artist first. `Reaper ye gaana bhool jao`, `Reaper forget song Hope`, or `Reaper Hope bhool jao` deletes the saved song.
+`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks a question, including `Kaunsa gaana, sir?` or which artist, answer immediately with the song name or the artist name, `first` / `pehla` / `pahla` / `pehle wala`, or `second` / `doosra` / `dusra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` forgets that song, stops it, and asks again without offering the rejected artist first. `Reaper ye gaana bhool jao`, `Reaper forget song Hope`, or `Reaper Hope bhool jao` deletes the saved song.
 
 Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing. The which-one answer works without Enter and without Reaper. The first play of an unsaved song asks, and the second play uses the saved choice.
 
@@ -317,9 +317,11 @@ Not started. When Pranav asks, Step 8 builds silent auto-start and the main app 
 - YouTube Music player buttons are tried first: Play, Pause, Next, and Previous. The Windows media session is next. A Windows media key is the fallback.
 - Pause does not toggle. If the song is already paused, it stays paused. If the song is already playing, resume leaves it playing.
 - The media-key sender now uses the full 64-bit Windows INPUT size, so Windows accepts the key.
-- After `which one?`, Reaper listens immediately. The answer needs no Enter and no wake word.
+- Whenever a reply asks a question, Reaper waits for the answer. The shared waiter is `core/ask.py`. A skill gives the question, the accepted answers, and what to do with each. Listening starts after Reaper finishes speaking, with no Enter in the main app and no `Reaper`.
+- This waiter is used for `Kaunsa gaana, sir?`, which artist, `Did you mean...?`, and later confirmations such as shutdown or delete. Yes and no accept `haan`, `ji`, `kar do`, `nahi`, `mat karo`, and `rehne do`. `Cancel` or `rehne do` always ends the question.
+- An unclear answer is asked once more, and is never treated as yes or as a new command. After 8 seconds of silence, Reaper says `Theek hai sir` and does nothing.
 - The answer is matched against the offered choices first. `first` may be heard as `pehla`, `pahla`, `pehle`, `pahle`, `पहला`, `पहले`, `pehli`, or `1`. `second` may be heard as `dusra`, `doosra`, `doosre`, `दूसरा`, `दूसरे`, or `2`. `first` plays the first offered result and its stored video ID. A new artist is searched only when the answer matches no number and no offered artist, and that result is confirmed before play or save. An answer word is never saved as a song alias. `Cancel` or `rehne do` cancels.
-- An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting.
+- The which-one answer uses the same shared waiter.
 - Test scripts may still use Enter. The main app must not.
 - Unsaved songs ask which artist. A successful open saves the song, artist, and link. The next play uses that saved choice.
 - No new library was added.

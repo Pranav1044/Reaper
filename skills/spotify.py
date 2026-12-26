@@ -134,6 +134,30 @@ class SpotifyClient:
             if retry is None or retry.action != "ask_choice":
                 return played
             decision = retry
+        if decision.action == "ask_confirm" and decision.track is not None:
+            from core.ask import ask_did_you_mean
+
+            asked = ask_did_you_mean(
+                decision.track.name,
+                decision.track.artist_label,
+                speak=speak,
+                listen=listen,
+            )
+            if asked.get("action") == "yes":
+                played = self.play_track(decision.track, open_browser=open_browser, query=query)
+                self._remember_if_opened(played, open_browser, heard=query)
+                return played
+            return {
+                "query": query,
+                "action": asked.get("action"),
+                "confirmed": False,
+                "opened": False,
+                "title": "",
+                "artist": "",
+                "url": "",
+                "reply": asked.get("reply") or "",
+                "reason": "did you mean was not accepted",
+            }
         if decision.action != "ask_choice":
             return {
                 "query": query,
