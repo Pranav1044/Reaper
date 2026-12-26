@@ -66,8 +66,44 @@
     "गलत",
     "गलत गाना"
   ],
-  "choice_first": ["first", "pehla", "pehle", "one", "1", "पहला", "पहले"],
-  "choice_second": ["second", "doosra", "dusra", "two", "2", "दूसरा"],
+  "choice_first": [
+    "first",
+    "first one",
+    "pehla",
+    "pehla wala",
+    "pehle",
+    "pehle wala",
+    "one",
+    "1",
+    "पहला",
+    "पहले",
+    "पहला वाला",
+    "पहले वाला"
+  ],
+  "choice_second": [
+    "second",
+    "second one",
+    "doosra",
+    "doosra wala",
+    "doosre",
+    "doosre wala",
+    "dusra",
+    "dusra wala",
+    "two",
+    "2",
+    "दूसरा",
+    "दूसरा वाला",
+    "दूसरे वाला"
+  ],
+  "choice_cancel": [
+    "cancel",
+    "cancel karo",
+    "rehne do",
+    "rehne de",
+    "रहने दो",
+    "रहने दे",
+    "कैंसल"
+  ],
   "replies": {
     "ask_song": "Kaunsa gaana, sir?",
     "unsupported": "Sorry sir, yeh abhi nahi aata",
@@ -80,7 +116,9 @@
     "resumed": "Wapas chala diya sir",
     "next": "Agla gaana, sir",
     "previous": "Pichla gaana, sir",
-    "control_failed": "Sorry sir, yeh control nahi chal paya"
+    "control_failed": "Sorry sir, yeh control nahi chal paya",
+    "choice_cancelled": "Theek hai sir",
+    "choice_timeout": "Theek hai sir"
   },
   "intents": {
     "pause": {

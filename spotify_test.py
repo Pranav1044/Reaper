@@ -266,14 +266,22 @@ def play_song(client: SpotifyClient, query: str, open_browser: bool, queries: li
         speak_or_print("Kaunsa gaana, sir?")
         return 0
     try:
-        result = client.play_query(query, open_browser=open_browser, queries=queries)
+        result = client.play_query_with_choice(
+            query,
+            open_browser=open_browser,
+            queries=queries,
+            speak=speak_or_print,
+        )
     except (SpotifyError, YouTubeMusicError) as error:
         speak_or_print("Sorry sir, yeh gaana nahi mila")
         print(f"FAIL: {error}")
         return 1
     print_choice(query, "", result)
+    if result.get("choice_transcripts"):
+        print("Choice heard: " + " | ".join(str(item) for item in result.get("choice_transcripts") or []))
     if result.get("action") != "play":
-        speak_or_print(str(result.get("reply") or "Kaunsa gaana, sir?"))
+        if result.get("reply"):
+            speak_or_print(str(result.get("reply")))
         return 0
     if result.get("opened"):
         print("Opened the YouTube Music watch URL in the default browser.")

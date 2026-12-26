@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.answer_listen import resolve_choice
 from core.config import load_config
 from core.intent import load_commands
 from core.playback import apply_control
@@ -82,8 +83,63 @@ class SpotifyClient:
                 "url": "",
                 "reply": decision.reply,
                 "reason": decision.reason,
+                "options": [
+                    {
+                        "id": track.id,
+                        "uri": track.uri,
+                        "name": track.name,
+                        "artists": list(track.artists),
+                    }
+                    for track in decision.options
+                ],
+                "decision": decision,
             }
         return self.play_track(decision.track, open_browser=open_browser, query=query)
+
+    def play_query_with_choice(
+        self,
+        query: str,
+        *,
+        open_browser: bool = True,
+        queries: list[str] | None = None,
+        speak=None,
+        listen=None,
+    ) -> dict[str, Any]:
+        search_queries = [item for item in (queries or [query]) if str(item).strip()]
+        if not search_queries and query.strip():
+            search_queries = [query]
+        decision = self.choose(search_queries)
+        if decision.action == "play" and decision.track is not None:
+            return self.play_track(decision.track, open_browser=open_browser, query=query)
+        if decision.action != "ask_choice":
+            return {
+                "query": query,
+                "action": decision.action,
+                "confirmed": False,
+                "opened": False,
+                "title": decision.track.name if decision.track is not None else "",
+                "artist": decision.track.artist_label if decision.track is not None else "",
+                "url": "",
+                "reply": decision.reply,
+                "reason": decision.reason,
+            }
+        resolved = resolve_choice(decision, listen=listen, speak=speak)
+        if resolved.get("action") == "play" and resolved.get("track") is not None:
+            played = self.play_track(resolved["track"], open_browser=open_browser, query=query)
+            played["choice_transcripts"] = resolved.get("transcripts") or []
+            return played
+        return {
+            "query": query,
+            "action": resolved.get("action"),
+            "confirmed": False,
+            "opened": False,
+            "title": "",
+            "artist": "",
+            "url": "",
+            "reply": resolved.get("reply") or "",
+            "reason": "choice was cancelled, unclear, or timed out",
+            "choice_transcripts": resolved.get("transcripts") or [],
+        }
 
     def play_track(
         self,

@@ -96,9 +96,9 @@ python controls_test.py
 
 `python controls_test.py --live` opens Believer on YouTube Music, then pauses, pauses again, resumes, skips next, and goes previous. If the song does not autoplay, the test presses Play. Pause must leave a paused song paused. Resume must leave a playing song playing.
 
-The microphone test needs internet. Play a song first, then say one control command that starts with Reaper, such as `Reaper pause the song`, `Reaper gaana roko`, `Reaper resume`, `Reaper gaana wapas chalao`, `Reaper next song`, `Reaper agla gaana`, `Reaper previous song`, or `Reaper pichla gaana`. Say `Reaper stop` or press Ctrl+C to stop.
+The microphone test needs internet. The test script may still ask you to press Enter before a command. Play a song first, then say one control command that starts with Reaper, such as `Reaper pause the song`, `Reaper gaana roko`, `Reaper resume`, `Reaper gaana wapas chalao`, `Reaper next song`, `Reaper agla gaana`, `Reaper previous song`, or `Reaper pichla gaana`. If Reaper asks which song, answer immediately. Do not press Enter and do not say Reaper. Say the artist name, `first`, `pehla`, `pehle wala`, `second`, `doosra`, or `doosre wala`. `Cancel` or `rehne do` cancels. If the answer is unclear, Reaper asks once more. After 8 seconds of silence, it stops waiting. Say `Reaper stop` or press Ctrl+C to stop.
 
-A pass is pause, resume, next, and previous working by voice, in English and Hinglish, on the song that is playing.
+A pass is pause, resume, next, and previous working by voice, in English and Hinglish, on the song that is playing. The which-one answer also works with no Enter and no Reaper.
 
 
 

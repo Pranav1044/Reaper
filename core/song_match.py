@@ -401,7 +401,7 @@ def interpret_answer(
     decision: SongDecision,
     commands: dict[str, Any] | None = None,
 ) -> str | Track | None:
-    """Return yes, no, a chosen track, or None if the answer is unclear."""
+    """Return yes, no, cancel, a chosen track, or None if the answer is unclear."""
     catalog = commands or load_commands()
     texts = [normalize(item) for item in transcripts if normalize(item)]
     if not texts:
@@ -410,15 +410,27 @@ def interpret_answer(
     if decision.action == "ask_choice" and len(decision.options) >= 2:
         first, second = decision.options[0], decision.options[1]
         for text in texts:
-            if phrase_hit(text, word_list(catalog, "choice_first")):
+            if phrase_hit(text, word_list(catalog, "choice_cancel")):
+                return "cancel"
+            first_hit = phrase_hit(text, word_list(catalog, "choice_first"))
+            second_hit = phrase_hit(text, word_list(catalog, "choice_second"))
+            if first_hit and not second_hit:
                 return first
-            if phrase_hit(text, word_list(catalog, "choice_second")):
+            if second_hit and not first_hit:
                 return second
+            artist_hits = []
             for track in (first, second):
-                if any(contains_phrase(text, normalize(artist)) for artist in track.artists):
-                    return track
-                if contains_phrase(text, normalize(track.name)):
-                    return track
+                if any(contains_phrase(text, normalize(artist)) for artist in track.artists if normalize(artist)):
+                    artist_hits.append(track)
+            if len(artist_hits) == 1:
+                return artist_hits[0]
+            name_hits = [
+                track
+                for track in (first, second)
+                if contains_phrase(text, normalize(track.name))
+            ]
+            if len(name_hits) == 1:
+                return name_hits[0]
 
     for text in texts:
         if phrase_hit(text, word_list(catalog, "confirm_no")):

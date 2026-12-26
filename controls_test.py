@@ -8,9 +8,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+from core.answer_listen import collect_answer_pcm, resolve_choice
 from core.config import ensure_local_config
 from core.intent import load_commands, log_route, play_song_queries, route_alternatives, route_text
 from core.media_session import current_session, session_label
+from core.song_match import SongDecision, Track, interpret_answer
 from skills.ytmusic_controls import player_buttons, player_status, press_player
 from core.playback import apply_control, planned_control
 from core.speech_to_text import transcribe_wav
@@ -289,6 +291,134 @@ def run_checks() -> int:
         failed += 1
         print(f"  FAIL: fallback how={paused['how']} keys={fallback.key_calls}")
 
+    print("Checking which-one answers without Reaper...")
+    choice = SongDecision(
+        action="ask_choice",
+        options=[
+            Track(id="1", uri="https://music.youtube.com/watch?v=one", name="Mudda", artists=["Singer A"]),
+            Track(id="2", uri="https://music.youtube.com/watch?v=two", name="Munda", artists=["Singer B"]),
+        ],
+        reply="Kaunsa, sir?",
+    )
+    answer_cases = (
+        (["Singer B"], "Munda"),
+        (["first"], "Mudda"),
+        (["pehla"], "Mudda"),
+        (["pehle wala"], "Mudda"),
+        (["second"], "Munda"),
+        (["doosra"], "Munda"),
+        (["doosre wala"], "Munda"),
+        (["cancel"], "cancel"),
+        (["rehne do"], "cancel"),
+        (["maybe later"], None),
+    )
+    for heard, expected in answer_cases:
+        got = interpret_answer(heard, choice, commands)
+        label = got.name if isinstance(got, Track) else got
+        if label != expected:
+            failed += 1
+            print(f"  FAIL: {heard!r} -> {label!r}, expected {expected!r}")
+        else:
+            print(f"  PASS: {heard!r} -> {expected!r}")
+
+    print("Checking which-one listen, retry, and silence...")
+    spoken: list[str] = []
+
+    def speak(text: str) -> None:
+        spoken.append(text)
+
+    unclear_then_first = iter(
+        [
+            {"status": "heard", "transcripts": ["maybe later"]},
+            {"status": "heard", "transcripts": ["pehla"]},
+        ]
+    )
+    retried = resolve_choice(
+        choice,
+        listen=lambda: next(unclear_then_first),
+        speak=speak,
+        commands=commands,
+    )
+    if retried.get("action") == "play" and retried.get("track") is not None and retried["track"].name == "Mudda" and retried.get("attempts") == 2:
+        print("  PASS: unclear answer asks once more, then pehla plays the first song")
+    else:
+        failed += 1
+        print(f"  FAIL: retry result {retried}")
+
+    timed = resolve_choice(
+        choice,
+        listen=lambda: {"status": "timeout", "transcripts": []},
+        speak=speak,
+        commands=commands,
+    )
+    if timed.get("action") == "timeout" and timed.get("track") is None:
+        print("  PASS: 8 seconds of silence stops waiting")
+    else:
+        failed += 1
+        print(f"  FAIL: timeout result {timed}")
+
+    cancelled = resolve_choice(
+        choice,
+        listen=lambda: {"status": "heard", "transcripts": ["rehne do"]},
+        speak=speak,
+        commands=commands,
+    )
+    if cancelled.get("action") == "cancel":
+        print("  PASS: rehne do cancels the choice")
+    else:
+        failed += 1
+        print(f"  FAIL: cancel result {cancelled}")
+
+    class FakeClock:
+        def __init__(self) -> None:
+            self.now = 0.0
+
+        def time(self) -> float:
+            return self.now
+
+        def sleep(self, seconds: float) -> None:
+            self.now += seconds
+
+    clock = FakeClock()
+
+    def silent_chunk() -> bytes:
+        clock.now += 0.25
+        return b"\x00\x00" * 400
+
+    silence = collect_answer_pcm(
+        silent_chunk,
+        silence_seconds=8.0,
+        clock=clock.time,
+        sleeper=clock.sleep,
+    )
+    if silence.get("status") == "timeout" and clock.now >= 8.0:
+        print("  PASS: silence collector stops after 8 seconds")
+    else:
+        failed += 1
+        print(f"  FAIL: silence collector {silence} at {clock.now}")
+
+    clock = FakeClock()
+    speech_left = {"count": 4}
+
+    def speech_then_quiet() -> bytes:
+        clock.now += 0.25
+        if speech_left["count"] > 0:
+            speech_left["count"] -= 1
+            return b"\x00\x20" * 400
+        return b"\x00\x00" * 400
+
+    heard_pcm = collect_answer_pcm(
+        speech_then_quiet,
+        silence_seconds=8.0,
+        clock=clock.time,
+        sleeper=clock.sleep,
+    )
+    if heard_pcm.get("status") == "heard" and heard_pcm.get("pcm"):
+        print("  PASS: speech is captured without Enter or Reaper")
+    else:
+        failed += 1
+        print(f"  FAIL: speech collector {heard_pcm}")
+
     print("Checking control replies...")
     replies = commands.get("replies") or {}
     for key in ("paused", "resumed", "next", "previous", "control_failed"):
@@ -320,15 +450,23 @@ def play_query(client: SpotifyClient, query: str, queries: list[str] | None = No
         speak_or_print("Kaunsa gaana, sir?")
         return 0
     try:
-        result = client.play_query(query, open_browser=True, queries=queries)
+        result = client.play_query_with_choice(
+            query,
+            open_browser=True,
+            queries=queries,
+            speak=speak_or_print,
+        )
     except (SpotifyError, YouTubeMusicError) as error:
         speak_or_print("Sorry sir, yeh gaana nahi mila")
         print(f"FAIL: {error}")
         return 1
     print(f"Chosen song: {result.get('title')}")
     print(f"Watch URL: {result.get('url')}")
+    if result.get("choice_transcripts"):
+        print("Choice heard: " + " | ".join(str(item) for item in result.get("choice_transcripts") or []))
     if result.get("action") != "play":
-        speak_or_print(str(result.get("reply") or "Kaunsa gaana, sir?"))
+        if result.get("reply"):
+            speak_or_print(str(result.get("reply")))
         return 0
     speak_or_print("Ji sir, abhi chalati hoon!")
     return 0

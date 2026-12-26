@@ -17,7 +17,9 @@ Do not put API keys, Spotify secrets, passwords, or other credentials in this fi
 | 7 | Playback controls | Built, waiting for laptop confirmation |
 | 8 | Silent auto-start | Not started |
 
-Current step: **Steps 1-6 passed**. **Step 7** is built and waiting for Pranav to confirm pause, resume, next, and previous on the laptop. Do not start Step 8 until Pranav asks.
+Current step: **Steps 1-6 passed**. **Step 7** is built and waiting for Pranav to confirm pause, resume, next, previous, and the which-one follow-up on the laptop. Do not start Step 8 until Pranav asks.
+
+No current step builds the main app that listens continuously for `Reaper` with no keyboard input. Test scripts may still ask for Enter. Step 8 will build that continuous listener, with silent auto-start.
 
 `music_service` is `ytmusic`. Spotify code stays off until Pranav says he has Premium.
 
@@ -53,6 +55,7 @@ These Step 6 and Step 7 branches are not merged into `main`. Ask Pranav before m
 - Play song opens a matching YouTube Music watch URL in the default browser.
 - Auto-skip watches the YouTube Music page and presses YouTube's own Skip button.
 - Pause, resume, next, and previous press the YouTube Music player buttons first, then the Windows media session, then a media key. Pause leaves a paused song paused. Resume leaves a playing song playing.
+- After Reaper asks which song, it listens immediately. The answer does not need Enter or `Reaper`.
 - Spotify Web API and desktop Spotify automation stay in the repo and stay unused while `music_service` is `ytmusic`.
 
 ## Voice
@@ -210,11 +213,15 @@ python controls_test.py --live
 python controls_test.py
 ```
 
-`--check` runs the automated routing and control cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper.
+`--check` runs the automated routing, control, and which-one answer cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which song, answer immediately with the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting.
 
-Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing.
+Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing. The which-one answer works without Enter and without Reaper.
 
 Step 7 is built. It has not been confirmed on the laptop yet.
+
+### Step 8
+
+Not started. When Pranav asks, Step 8 builds silent auto-start and the main app loop. That app listens continuously for `Reaper` with no keyboard input, runs with no console after login, runs only once, and stops by voice.
 
 ## Known problems
 
@@ -226,14 +233,15 @@ Step 7 is built. It has not been confirmed on the laptop yet.
 - On 26 Dec 2026 the Spotify desktop experiment played **0/5**. It resumed the previous song instead of the search result. That path stays unused.
 - On this Cloud Agent VM, YouTube and YouTube Music often showed Google's unusual-traffic check, so playback, media keys, and a live Skip click could not be confirmed here.
 - The laptop capture log is not in this repository. The replay test uses `ad_replay_fixture.txt`, written from the capture evidence Pranav reported.
-- Step 7 still needs Pranav's laptop confirmation for pause, resume, next, and previous by voice.
+- Step 7 still needs Pranav's laptop confirmation for pause, resume, next, previous, and the which-one follow-up.
 - On this Cloud Agent VM, YouTube Music opened the Believer watch URL, but the song stayed paused on a loading page. Play, the media session, and the media key did not start playback here, so the live Step 7 check could not confirm pause, resume, next, or previous on this VM.
-- Step 8, silent auto-start, is not built.
+- Step 8, silent auto-start and continuous Reaper listening with no keyboard input, is not built.
+- This Cloud Agent VM has no microphone, so the live which-one listen path could not be spoken here. The automated answer, retry, and 8-second silence checks did run.
 
 ## Not yet tested
 
-- Step 7 on the laptop: pause, resume, next, and previous by voice.
-- Step 8 silent auto-start.
+- Step 7 on the laptop: pause, resume, next, and previous by voice, and the which-one follow-up with no Enter and no Reaper.
+- Step 8 silent auto-start and continuous Reaper listening.
 - Spotify play, which stays off until Pranav has Premium.
 - Volume commands, app control, and chat mode.
 
@@ -304,7 +312,15 @@ Step 7 is built. It has not been confirmed on the laptop yet.
 - YouTube Music player buttons are tried first: Play, Pause, Next, and Previous. The Windows media session is next. A Windows media key is the fallback.
 - Pause does not toggle. If the song is already paused, it stays paused. If the song is already playing, resume leaves it playing.
 - The media-key sender now uses the full 64-bit Windows INPUT size, so Windows accepts the key.
+- After `which one?`, Reaper listens immediately. The answer needs no Enter and no wake word.
+- The answer may be the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. `Cancel` or `rehne do` cancels.
+- An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting.
+- Test scripts may still use Enter. The main app must not.
 - No new library was added.
+
+### Step 8
+
+- Step 8 builds silent auto-start and the main app that listens continuously for `Reaper` with no keyboard input.
 
 ## Later ideas
 
@@ -314,7 +330,7 @@ These are not the next step unless Pranav asks for them.
 - Open and close apps and websites.
 - Chat mode for open questions.
 - Time and date, files and folders, typing, and window control.
-- Silent auto-start is Step 8, not a later idea, and it is not started.
+- Silent auto-start is Step 8, not a later idea, and it is not started. Continuous listening for `Reaper` with no keyboard input is also Step 8.
 
 Shutdown, delete, and send actions always ask for a spoken confirmation.
 
