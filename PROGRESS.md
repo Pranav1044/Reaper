@@ -13,17 +13,19 @@ Do not put API keys, Spotify secrets, or other credentials in this file.
 | 3 | Speech to text | Passed |
 | 4 | Voice replies | Passed |
 | 5 | Intent routing | Passed |
-| 6 | Spotify search and play | Not started |
+| 6 | Spotify search and play | In progress |
 | 7 | Playback controls | Not started |
 | 8 | Silent auto-start | Not started |
 
-Current step: **5 passed**. Do not start Step 6 until Pranav asks for it.
+Current step: **6 in progress**. Wait for Pranav to confirm the Step 6 test before starting Step 7.
 
 Repository: https://github.com/Pranav1044/Reaper
 
 Latest Step 5 branch: `cursor/reaper-step5-intent-routing-5e61`
 
 Step 5 pull request: https://github.com/Pranav1044/Reaper/pull/6
+
+Latest Step 6 branch: `cursor/reaper-step6-spotify-play-3e3f`
 
 ## How to run and test
 
@@ -87,6 +89,22 @@ python intent_test.py
 `--check` runs the automated routing cases in `intent_cases.json`. The microphone test needs internet. Press Enter, then say one command that starts with Reaper. This step routes the command. It does not play Spotify.
 
 Pass: English and Hinglish phrases reach the same action.
+
+### Step 6
+
+```powershell
+git fetch origin
+git checkout cursor/reaper-step6-spotify-play-3e3f
+git pull origin cursor/reaper-step6-spotify-play-3e3f
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python spotify_test.py --check
+python spotify_test.py
+```
+
+`--check` runs the automated matching cases in `spotify_cases.json` and does not need Spotify keys. The microphone test needs internet, Spotify Premium, and the desktop app open. Create a Spotify app, add redirect URI `http://127.0.0.1:8888/callback`, and paste the client ID and secret into `config.json`. Press Enter, then say one play command that starts with Reaper.
+
+Pass: the requested song plays in the desktop app.
 
 ## Known problems
 
@@ -156,11 +174,13 @@ Pass: English and Hinglish phrases reach the same action.
 - Automated cases live in `intent_cases.json`, including the sentences and alternatives from the failed Step 5 laptop test.
 - Step 5 does not search or play Spotify.
 
-### Song selection design for Step 6
+### Step 6
 
-Do not build this until Step 6 is requested.
-
-- Remove `Reaper` and the command words, such as `gana chalao`, then split the rest into song and artist.
+- Search and play use `spotipy` 2.26.0, which matches the February 2026 Spotify Web API changes. Search `limit` is 10.
+- Development Mode requires the app owner to have Spotify Premium. Player commands also need Premium.
+- Paste `spotify_client_id` and `spotify_client_secret` into `config.json` only. The token cache is `.spotify_cache`.
+- Redirect URI stays `http://127.0.0.1:8888/callback`.
+- Remove `Reaper` and the command words, then split the rest into song and artist on `by`, `from`, or `artist`.
 - Search Spotify with each speech alternative and fuzzy-match the results against what was heard.
 - Never pick a song just because it was the first speech alternative.
 - If the match is strong, play it. If not, ask `Did you mean <song> by <artist>?` and accept `haan` or `nahi`.
@@ -170,6 +190,9 @@ Do not build this until Step 6 is requested.
 - Skip the question only if one song is clearly preferred: it is in liked songs, recent songs, or a saved earlier choice.
 - If Pranav says `nahi` or `wrong song` after playback starts, play the next candidate and remember the correction.
 - A song request may name the artist.
+- Playback starts on the Spotify desktop app. If the Web API cannot start playback, Reaper opens the song URI in the app, where autoplay is not guaranteed.
+- Step 6 plays a requested song. Pause, resume, next, and previous stay in Step 7.
+- Automated matching cases live in `spotify_cases.json`.
 
 ### Future ideas
 

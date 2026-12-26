@@ -1,0 +1,114 @@
+{
+  "catalog": [
+    {"id": "liggi1", "uri": "spotify:track:liggi1", "name": "Liggi", "artists": ["Local Artist"]},
+    {"id": "hope1", "uri": "spotify:track:hope1", "name": "Hope", "artists": ["Xxtristanxo"]},
+    {"id": "mudda1", "uri": "spotify:track:mudda1", "name": "Mudda", "artists": ["Singer A"]},
+    {"id": "munda1", "uri": "spotify:track:munda1", "name": "Munda", "artists": ["Singer B"]},
+    {"id": "tum1", "uri": "spotify:track:tum1", "name": "Tum Hi Ho", "artists": ["Arijit Singh"]},
+    {"id": "tum2", "uri": "spotify:track:tum2", "name": "Tum Hi Ho", "artists": ["Cover Band"]},
+    {"id": "love1", "uri": "spotify:track:love1", "name": "Love Story", "artists": ["Taylor Swift"]},
+    {"id": "love2", "uri": "spotify:track:love2", "name": "Love Me", "artists": ["Justin Bieber"]},
+    {"id": "kes1", "uri": "spotify:track:kes1", "name": "Kesariya", "artists": ["Arijit Singh"]}
+  ],
+  "cases": [
+    {
+      "name": "exact song name plays",
+      "queries": ["liggi"],
+      "action": "play",
+      "track": "Liggi"
+    },
+    {
+      "name": "misheard Hope still plays when the match is strong",
+      "queries": ["hop"],
+      "action": "play",
+      "track": "Hope"
+    },
+    {
+      "name": "later speech alternative can win over the first",
+      "queries": ["zzzzq", "liggi"],
+      "action": "play",
+      "track": "Liggi"
+    },
+    {
+      "name": "two song names from alternatives ask which one",
+      "queries": ["mudda", "munda"],
+      "action": "ask_choice",
+      "tracks": ["Mudda", "Munda"]
+    },
+    {
+      "name": "artist name prefers the named singer",
+      "queries": ["tum hi ho by arijit singh"],
+      "action": "play",
+      "track": "Tum Hi Ho",
+      "artist": "Arijit Singh"
+    },
+    {
+      "name": "liked song skips the which-one question",
+      "queries": ["love"],
+      "liked": ["love1"],
+      "action": "play",
+      "track": "Love Story"
+    },
+    {
+      "name": "two close love songs ask when neither is preferred",
+      "queries": ["love"],
+      "action": "ask_choice"
+    },
+    {
+      "name": "saved earlier choice skips the question",
+      "queries": ["love"],
+      "saved": {"love": "love2"},
+      "action": "play",
+      "track": "Love Me"
+    },
+    {
+      "name": "unknown song is not guessed",
+      "queries": ["qzxvbnm"],
+      "action": "not_found"
+    },
+    {
+      "name": "weak but close match asks did you mean",
+      "queries": ["kesar"],
+      "action": "ask_confirm",
+      "track": "Kesariya"
+    }
+  ],
+  "answers": [
+    {
+      "name": "haan accepts the asked song",
+      "action": "ask_confirm",
+      "track": "Hope",
+      "artist": "Xxtristanxo",
+      "heard": ["haan"],
+      "expect": "yes"
+    },
+    {
+      "name": "nahi rejects the asked song",
+      "action": "ask_confirm",
+      "track": "Hope",
+      "artist": "Xxtristanxo",
+      "heard": ["nahi"],
+      "expect": "no"
+    },
+    {
+      "name": "pehla picks the first song",
+      "action": "ask_choice",
+      "options": [
+        {"name": "Mudda", "artists": ["Singer A"]},
+        {"name": "Munda", "artists": ["Singer B"]}
+      ],
+      "heard": ["pehla"],
+      "expect_track": "Mudda"
+    },
+    {
+      "name": "artist name picks that song",
+      "action": "ask_choice",
+      "options": [
+        {"name": "Mudda", "artists": ["Singer A"]},
+        {"name": "Munda", "artists": ["Singer B"]}
+      ],
+      "heard": ["singer b"],
+      "expect_track": "Munda"
+    }
+  ]
+}

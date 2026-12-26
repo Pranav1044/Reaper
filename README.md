@@ -66,6 +66,22 @@ This step needs internet for speech recognition. The command phrases, fillers, w
 
 A pass is English and Hinglish phrases reaching the same action. Next, previous, pause, and resume win over play. A play command with no song asks `Kaunsa gaana, sir?`. A command with no wake word is ignored.
 
+## Step 6: Spotify search and play
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy config.example.json config.json
+python spotify_test.py --check
+python spotify_test.py
+```
+
+Create a Spotify app at https://developer.spotify.com/dashboard. Add the redirect URI `http://127.0.0.1:8888/callback`. Paste the client ID and secret into `config.json` on the `spotify_client_id` and `spotify_client_secret` lines, or paste them when the test asks. The Spotify app owner needs Premium. Open the Spotify desktop app before the microphone test.
+
+`python spotify_test.py --check` runs the automated matching cases and does not need Spotify keys. The microphone test needs internet. Press Enter, then say one play command that starts with Reaper, such as `Reaper play song Liggi` or `Reaper Liggi gaana chalao`. Reaper searches with every speech alternative, plays a strong match, and asks if the match is unclear. Answer `haan` or `nahi`, or `pehla` / `doosra`. If the song is wrong after playback starts, say `nahi` or `wrong song`. Press Ctrl+C to stop.
+
+A pass is the requested song playing in the Spotify desktop app.
+
 
 
 
