@@ -120,6 +120,19 @@ def first_phrase(text: str, phrases: list[str]) -> str | None:
     return None
 
 
+def wake_phrase(text: str, phrases: list[str], commands: dict[str, Any]) -> str | None:
+    """Short wake words must be the whole command. Longer phrases may sit inside it."""
+    cleaned = strip_fillers(text, commands)
+    for phrase in phrases:
+        if " " not in phrase and len(phrase) <= 5:
+            if cleaned == phrase or text == phrase:
+                return phrase
+            continue
+        if contains_phrase(text, phrase) or cleaned == phrase:
+            return phrase
+    return None
+
+
 def has_song_word(text: str, commands: dict[str, Any]) -> bool:
     return any(contains_phrase(text, word) for word in word_list(commands, "song_words"))
 
@@ -272,8 +285,12 @@ def route_text(
             ignored=True,
         )
 
-    for intent in ("pause", "resume", "exit", "stop", "wrong_song", "forget_song"):
-        phrase = first_phrase(remainder, intent_phrases(catalog, intent))
+    for intent in ("pause", "resume", "exit", "stop", "wake", "wrong_song", "forget_song"):
+        phrases = intent_phrases(catalog, intent)
+        if intent == "wake":
+            phrase = wake_phrase(remainder, phrases, catalog)
+        else:
+            phrase = first_phrase(remainder, phrases)
         if phrase:
             spec = intent_spec(catalog, intent)
             return make_result(
@@ -393,7 +410,7 @@ def route_alternatives(
             intents.append(label)
 
     chosen = matches[0]
-    for intent in ("exit", "stop", "forget_song", "wrong_song"):
+    for intent in ("exit", "stop", "wake", "forget_song", "wrong_song"):
         preferred = next((match for match in matches if match.intent == intent), None)
         if preferred is not None:
             chosen = preferred

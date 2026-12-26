@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import threading
@@ -50,6 +51,8 @@ COMMAND_WAV = PROJECT_ROOT / "recordings" / "reaper_command.wav"
 PREROLL_CHUNKS = 8
 WAKE_COOLDOWN = 1.5
 COMMAND_WAIT_SECONDS = 6.0
+ANSWER_WAIT_SECONDS = 8.0
+SPEAK_WAIT_SECONDS = 30.0
 MAX_COMMAND_SECONDS = 10.0
 END_SILENCE_SECONDS = 0.9
 SPEECH_PEAK = 700
@@ -63,6 +66,7 @@ KNOWN_INTENTS = {
     "previous",
     "stop",
     "exit",
+    "wake",
     "forget_song",
     "wrong_song",
 }
@@ -74,6 +78,7 @@ REPLY_KEYS = {
 }
 SLEEP_REPLY = "Ji sir, main so rahi hoon"
 WAKE_REPLY = "Ji sir, main sun rahi hoon"
+ALREADY_AWAKE_REPLY = "Ji sir, main pehle se sun rahi hoon"
 
 
 def control_reply(commands: dict[str, Any], action: str, ok: bool) -> str:
@@ -94,20 +99,68 @@ def best_query(queries: list[str]) -> str:
 def wake_settings(config: dict[str, Any]) -> dict[str, float]:
     return {
         "min_confidence": float(config.get("wake_min_confidence") or 0.8),
-        "min_speech_ms": float(config.get("wake_min_speech_ms") or 350),
+        "min_speech_ms": float(config.get("wake_min_speech_ms") or 80),
         "min_peak": float(config.get("wake_min_peak") or 900),
     }
 
 
+FRAME_MS = 20
+SPEECH_RMS_RATIO = 0.18
+SPEECH_RMS_FLOOR = 40.0
+
+
+def frame_rms(pcm: bytes) -> float:
+    usable = pcm[: len(pcm) - (len(pcm) % SAMPLE_WIDTH)]
+    if not usable:
+        return 0.0
+    samples = memoryview(usable).cast("h")
+    total = 0.0
+    for sample in samples:
+        total += float(sample) * float(sample)
+    return math.sqrt(total / len(samples))
+
+
 def speech_ms(pcm: bytes, peak_limit: int) -> int:
-    frame = int(SAMPLE_RATE * 0.02) * SAMPLE_WIDTH
+    """Count voiced milliseconds. peak_limit is the clip quietness floor.
+
+    Speech is bursty: a real command can peak at 2000-3700 while most 20 ms
+    slices stay below wake_min_peak. Count a frame when its RMS is close to
+    the loudest frame in this clip, not when that slice independently hits
+    the clip-level peak gate.
+    """
+    frame = int(SAMPLE_RATE * (FRAME_MS / 1000.0)) * SAMPLE_WIDTH
     if frame <= 0 or not pcm:
         return 0
-    voiced = 0
-    for start in range(0, len(pcm) - frame + 1, frame):
-        if peak_amplitude(pcm[start : start + frame]) >= peak_limit:
-            voiced += 20
-    return voiced
+    if peak_amplitude(pcm) < peak_limit:
+        return 0
+    rms_values = [
+        frame_rms(pcm[start : start + frame])
+        for start in range(0, len(pcm) - frame + 1, frame)
+    ]
+    if not rms_values:
+        return 0
+    loudest = max(rms_values)
+    if loudest <= 0:
+        return 0
+    floor = max(loudest * SPEECH_RMS_RATIO, SPEECH_RMS_FLOOR)
+    return sum(FRAME_MS for rms in rms_values if rms >= floor)
+
+
+def play_listen_beep() -> None:
+    try:
+        import winsound
+
+        winsound.Beep(880, 160)
+    except Exception:
+        pass
+
+
+def wait_for_speak(worker: threading.Thread, log) -> None:
+    """Return only after speech finishes, so the next listen cannot hear Reaper."""
+    worker.join(SPEAK_WAIT_SECONDS)
+    if worker.is_alive():
+        log("speak still playing, waiting until it finishes")
+        worker.join()
 
 
 def remainder_text(text: str, commands: dict[str, Any], wake_already: bool) -> str | None:
@@ -157,7 +210,7 @@ def session_action(
             return "exit"
         if phrase_matches(rest, sleep_phrases, commands):
             return "sleep"
-        if exact_phrase(rest, wake_phrases, commands):
+        if phrase_matches(rest, wake_phrases, commands):
             return "wake"
     return None
 
@@ -210,14 +263,17 @@ def only_wake_word(routed, commands: dict[str, Any]) -> bool:
     texts = list(routed.alternatives) or ([routed.transcript] if routed.transcript else [])
     if not texts:
         return True
+    heard_wake = False
     for text in texts:
         remainder, heard = detect_wake_word(normalize(text), commands)
-        candidate = remainder if heard else normalize(text)
-        if command_follows(candidate, commands) or session_action(
-            [text], commands, wake_already=True
+        if not heard:
+            continue
+        heard_wake = True
+        if command_follows(remainder, commands) or session_action(
+            [text], commands, wake_already=False
         ):
             return False
-    return True
+    return heard_wake
 
 
 def valid_command(routed) -> bool:
@@ -271,9 +327,7 @@ class ReaperApp:
 
         worker = threading.Thread(target=run_speak, daemon=True)
         worker.start()
-        worker.join(12)
-        if worker.is_alive():
-            self.log("speak timed out")
+        wait_for_speak(worker, self.log)
 
     def music(self) -> SpotifyClient:
         if self.client is None:
@@ -329,12 +383,24 @@ class ReaperApp:
         save_wav(COMMAND_WAV, boosted)
         return transcribe_wav(COMMAND_WAV)
 
+    def drain_mic(self, seconds: float = 0.4) -> None:
+        if self.stream is None:
+            return
+        drain_until = time.time() + seconds
+        while time.time() < drain_until:
+            try:
+                self.read_chunk()
+            except Exception:
+                break
+
     def listen_answer(self) -> dict[str, Any]:
         if self.stream is None and not self.open_mic():
             return {"status": "timeout", "transcripts": []}
         assert self.stream is not None
-        captured = collect_answer_pcm(self.stream.read, silence_seconds=COMMAND_WAIT_SECONDS)
+        self.drain_mic()
+        captured = collect_answer_pcm(self.stream.read, silence_seconds=ANSWER_WAIT_SECONDS)
         if captured.get("status") != "heard" or not captured.get("pcm"):
+            self.log("answer listen timeout")
             return {"status": "timeout", "transcripts": [], "pcm": b""}
         try:
             results = self.transcribe(captured["pcm"])
@@ -344,6 +410,7 @@ class ReaperApp:
                 self.speak(INTERNET_REPLY, important=True)
             return {"status": "timeout", "transcripts": []}
         transcripts = all_transcripts(results)
+        self.log(f"answer heard={' | '.join(transcripts) or '(nothing)'}")
         action = session_action(transcripts, self.commands, wake_already=True)
         if action in {"sleep", "exit"}:
             self.pending_session = action
@@ -398,10 +465,14 @@ class ReaperApp:
             self.log("sleep")
             self.speak(SLEEP_REPLY)
             return True
-        if action == "wake" and self.asleep:
-            self.asleep = False
-            self.log("wake")
-            self.speak(WAKE_REPLY)
+        if action == "wake":
+            if self.asleep:
+                self.asleep = False
+                self.log("wake")
+                self.speak(WAKE_REPLY)
+                return True
+            self.log("already awake")
+            self.speak(ALREADY_AWAKE_REPLY)
             return True
         return False
 
@@ -412,9 +483,16 @@ class ReaperApp:
         )
         texts = list(routed.alternatives) or ([routed.transcript] if routed.transcript else [])
         action = session_action(texts, self.commands, wake_already=True)
+        if not action and routed.intent == "stop":
+            action = "sleep"
+        elif not action and routed.intent in {"exit", "wake"}:
+            action = str(routed.intent)
         if action and self.apply_session(action):
             return
         if self.pending_session and self.apply_session(self.pending_session):
+            return
+        if routed.intent in {"stop", "exit", "wake"}:
+            self.log(f"session command handled intent={routed.intent}")
             return
         if not valid_command(routed):
             self.log(
@@ -496,9 +574,10 @@ class ReaperApp:
                     self.speak(INTERNET_REPLY, important=True)
                     self.internet_spoken = True
             return
-        routed = route_heard(results, self.commands, wake_already=True)
+        routed = route_heard(results, self.commands, wake_already=False)
         if only_wake_word(routed, self.commands):
             self.log("wake word only, listening for the command")
+            play_listen_beep()
             answer = self.listen_answer()
             if self.pending_session and self.apply_session(self.pending_session):
                 return

@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from core.answer_listen import listen_for_speech
 from core.intent import contains_phrase, load_commands, normalize, reply_text, word_list
+from core.runtime import write_log
 from core.song_match import SongDecision, Track, interpret_answer, reply_template
 
 ListenFn = Callable[[], dict[str, Any]]
@@ -122,7 +123,10 @@ def ask_question(
         heard = hear()
         status = str(heard.get("status") or "")
         transcripts = [str(item) for item in heard.get("transcripts") or [] if str(item).strip()]
+        heard_text = " | ".join(transcripts)
+        write_log(f"answer status={status or 'none'} heard={heard_text!r} question={question!r}")
         if status == "timeout" or not transcripts:
+            write_log(f"answer rejected reason=timeout heard={heard_text!r}")
             say(done)
             return {
                 "action": "timeout",
@@ -135,9 +139,11 @@ def ask_question(
             }
         matched = classify(transcripts)
         if matched is None:
+            write_log(f"answer rejected reason=unclear heard={heard_text!r}")
             continue
         name, heard_text = matched
         if name in {"cancel", "no"} and name == "cancel":
+            write_log(f"answer rejected reason=cancel heard={heard_text!r}")
             say(done)
             return {
                 "action": "cancel",
@@ -162,6 +168,7 @@ def ask_question(
             "matched": matched,
         }
 
+    write_log("answer rejected reason=unclear after retry")
     say(done)
     return {
         "action": "unclear",
@@ -223,8 +230,8 @@ def ask_did_you_mean(
     question = reply_template(
         catalog,
         "did_you_mean",
-        "Did you mean {song} by {artist}?",
-    ).format(song=song, artist=artist)
+        "Yeh sahi hai, sir?",
+    )
     return ask_yes_no(question, speak=speak, listen=listen, commands=catalog)
 
 
