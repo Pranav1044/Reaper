@@ -1,4 +1,6 @@
 {
+  "wake_word": "reaper",
+  "vosk_model_dir": "models/vosk-model-small-en-us-0.15",
   "spotify_client_id": "",
   "spotify_client_secret": "",
   "spotify_redirect_uri": "http://127.0.0.1:8888/callback",

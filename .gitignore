@@ -27,6 +27,9 @@ logs/
 recordings/
 *.wav
 
+# Offline Vosk model, downloaded on first Step 2 run
+models/
+
 # OS
 Thumbs.db
 Desktop.ini
