@@ -8,7 +8,7 @@ from core.answer_listen import resolve_choice
 from core.config import load_config
 from core.intent import load_commands
 from core.playback import apply_control
-from core.song_match import SongDecision, Track, choose_song, split_song_artist
+from core.song_match import SongDecision, Track, artist_confirmed, choose_song, split_song_artist
 from core.song_memory import forget_song, forgotten_reply, lookup_saved, remember_song
 from skills.ytmusic import YouTubeMusicClient, YouTubeMusicError
 
@@ -154,15 +154,34 @@ class SpotifyClient:
             artist = str(resolved.get("artist") or "")
             named = f"{song} by {artist}".strip()
             chosen = self.choose([named])
-            if chosen.action == "play" and chosen.track is not None:
-                played = self.play_track(chosen.track, open_browser=open_browser, query=named)
+            if chosen.action == "play" and chosen.track is not None and artist_confirmed(chosen.track, artist):
+                played = self.play_track(chosen.track, open_browser=open_browser, query=song or query)
                 played["choice_transcripts"] = resolved.get("transcripts") or []
-                self._remember_if_opened(played, open_browser)
+                self._remember_if_opened(played, open_browser, heard=song or query)
                 return played
+            reason = "new artist was not confirmed"
+            if chosen.track is not None:
+                reason = (
+                    f"new artist was not confirmed: heard {artist!r}, "
+                    f"found {chosen.track.name} by {chosen.track.artist_label}"
+                )
+            print(f"Song was not played or saved: {reason}")
+            return {
+                "query": query,
+                "action": "not_found",
+                "confirmed": False,
+                "opened": False,
+                "title": "",
+                "artist": "",
+                "url": "",
+                "reply": "Sorry sir, yeh gaana nahi mila",
+                "reason": reason,
+                "choice_transcripts": resolved.get("transcripts") or [],
+            }
         if resolved.get("action") == "play" and resolved.get("track") is not None:
             played = self.play_track(resolved["track"], open_browser=open_browser, query=query)
             played["choice_transcripts"] = resolved.get("transcripts") or []
-            self._remember_if_opened(played, open_browser)
+            self._remember_if_opened(played, open_browser, heard=query)
             return played
         return {
             "query": query,
@@ -213,15 +232,19 @@ class SpotifyClient:
             self._remember_if_opened(played, open_browser)
         return played
 
-    def _remember_if_opened(self, played: dict[str, Any], open_browser: bool) -> None:
-        if not open_browser or not played.get("opened") or played.get("action") != "play":
+    def _remember_if_opened(self, played: dict[str, Any], open_browser: bool, heard: str = "") -> None:
+        if not open_browser:
+            print("Song was not saved: the browser was not asked to open.")
+            return
+        if not played.get("opened") or played.get("action") != "play":
+            print(f"Song was not saved: {played.get('reason') or 'the song did not open'}")
             return
         remember_song(
             str(played.get("title") or played.get("query") or ""),
             str(played.get("artist") or ""),
             str(played.get("url") or ""),
             str(played.get("video_id") or ""),
-            heard=str(played.get("query") or ""),
+            heard=heard or str(played.get("query") or ""),
         )
 
     def forget_last(self, query: str = "") -> dict[str, Any]:

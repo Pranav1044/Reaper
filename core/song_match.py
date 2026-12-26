@@ -407,6 +407,15 @@ def phrase_hit(text: str, phrases: list[str]) -> bool:
     return any(contains_phrase(normalized, normalize(phrase)) for phrase in phrases)
 
 
+def choice_answer_words(commands: dict[str, Any] | None = None) -> set[str]:
+    catalog = commands or load_commands()
+    words = set(word_list(catalog, "choice_first"))
+    words.update(word_list(catalog, "choice_second"))
+    words.update(word_list(catalog, "choice_cancel"))
+    words.update({"wala", "wali", "one", "two"})
+    return words
+
+
 def interpret_answer(
     transcripts: list[str],
     decision: SongDecision,
@@ -423,18 +432,27 @@ def interpret_answer(
         for text in texts:
             if phrase_hit(text, word_list(catalog, "choice_cancel")):
                 return "cancel"
-            first_hit = phrase_hit(text, word_list(catalog, "choice_first"))
-            second_hit = phrase_hit(text, word_list(catalog, "choice_second"))
-            if first_hit and not second_hit:
-                return options[0]
-            if second_hit and not first_hit and len(options) > 1:
-                return options[1]
-            artist_hits = []
-            for track in options:
-                if any(contains_phrase(text, normalize(artist)) for artist in track.artists if normalize(artist)):
-                    artist_hits.append(track)
+        first_hit = any(phrase_hit(text, word_list(catalog, "choice_first")) for text in texts)
+        second_hit = any(phrase_hit(text, word_list(catalog, "choice_second")) for text in texts)
+        if first_hit and not second_hit:
+            return options[0]
+        if second_hit and not first_hit and len(options) > 1:
+            return options[1]
+        for text in texts:
+            artist_hits = [
+                track
+                for track in options
+                if any(contains_phrase(text, normalize(artist)) for artist in track.artists if normalize(artist))
+            ]
             if len(artist_hits) == 1:
                 return artist_hits[0]
+            close_hits = [
+                track
+                for track in options
+                if any(similarity(text, normalize(artist)) >= 0.80 for artist in track.artists if normalize(artist))
+            ]
+            if len(close_hits) == 1:
+                return close_hits[0]
             name_hits = [
                 track
                 for track in options
@@ -442,9 +460,17 @@ def interpret_answer(
             ]
             if len(name_hits) == 1 and len(options) == 1:
                 return name_hits[0]
-            unclear = {"maybe", "later", "maybe later", "pata nahi", "samajh nahi", "kya", "hmm", "huh"}
-            if text and text not in unclear and not phrase_hit(text, word_list(catalog, "confirm_yes")):
+        unclear = {"maybe", "later", "maybe later", "pata nahi", "samajh nahi", "kya", "hmm", "huh"}
+        answer_words = choice_answer_words(catalog)
+        for text in texts:
+            if (
+                text
+                and text not in unclear
+                and text not in answer_words
+                and not phrase_hit(text, word_list(catalog, "confirm_yes"))
+            ):
                 return f"artist:{text}"
+        return None
 
     for text in texts:
         if phrase_hit(text, word_list(catalog, "confirm_no")):
@@ -452,3 +478,10 @@ def interpret_answer(
         if phrase_hit(text, word_list(catalog, "confirm_yes")):
             return "yes"
     return None
+
+
+def artist_confirmed(track: Track, artist: str) -> bool:
+    heard = normalize(artist)
+    if not heard:
+        return False
+    return any(best_name_score(heard, name) >= 0.55 or similarity(heard, name) >= 0.55 for name in track.artists)

@@ -305,9 +305,13 @@ def run_checks() -> int:
         (["Singer B"], "Munda"),
         (["first"], "Mudda"),
         (["pehla"], "Mudda"),
+        (["pahla"], "Mudda"),
+        (["पहले"], "Mudda"),
         (["pehle wala"], "Mudda"),
         (["second"], "Munda"),
         (["doosra"], "Munda"),
+        (["dusra"], "Munda"),
+        (["दूसरे"], "Munda"),
         (["doosre wala"], "Munda"),
         (["cancel"], "cancel"),
         (["rehne do"], "cancel"),
@@ -321,6 +325,77 @@ def run_checks() -> int:
             print(f"  FAIL: {heard!r} -> {label!r}, expected {expected!r}")
         else:
             print(f"  PASS: {heard!r} -> {expected!r}")
+
+    print("Checking the Hope first-choice case...")
+    hope_choice = SongDecision(
+        action="ask_choice",
+        options=[
+            Track(
+                id="hope-xxxtentacion",
+                uri="https://music.youtube.com/watch?v=hope-xxxtentacion",
+                name="Hope",
+                artists=["XXXTENTACION"],
+            ),
+            Track(
+                id="hope-kalam",
+                uri="https://music.youtube.com/watch?v=hope-kalam",
+                name="Hope",
+                artists=["KALAM INK", "CJ CHIRAG"],
+            ),
+        ],
+        reply="Kaunsa, sir? Pehla Hope by XXXTENTACION, ya doosra Hope by KALAM INK, CJ CHIRAG?",
+    )
+    heard_first = interpret_answer(["pahla", "पहले"], hope_choice, commands)
+    if isinstance(heard_first, Track) and heard_first.id == "hope-xxxtentacion":
+        print("  PASS: pahla | पहले plays the first offered Hope by XXXTENTACION")
+    else:
+        failed += 1
+        label = heard_first.id if isinstance(heard_first, Track) else heard_first
+        print(f"  FAIL: pahla | पहले chose {label!r}")
+    resolved_first = resolve_choice(
+        hope_choice,
+        listen=lambda: {"status": "heard", "transcripts": ["pahla", "पहले"]},
+        speak=lambda _text: None,
+        commands=commands,
+    )
+    resolved_track = resolved_first.get("track")
+    if (
+        resolved_first.get("action") == "play"
+        and isinstance(resolved_track, Track)
+        and resolved_track.id == "hope-xxxtentacion"
+    ):
+        print("  PASS: first uses the stored video ID of the first offered result")
+    else:
+        failed += 1
+        print(f"  FAIL: first choice play result {resolved_first}")
+    other = interpret_answer(["Maan Panu"], hope_choice, commands)
+    if other == "artist:maan panu":
+        print("  PASS: an answer that matches no choice can be a new artist")
+    else:
+        failed += 1
+        print(f"  FAIL: new artist answer became {other!r}")
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "song_memory.json"
+        remember_song(
+            "Hope (I-Popstar: Vol. 1)",
+            "Maan Panu",
+            "https://music.youtube.com/watch?v=maan",
+            "maan",
+            path,
+            heard="hope by pahla",
+        )
+        saved = load_memory(path)
+        aliases = []
+        for item in (saved.get("songs") or {}).values():
+            aliases.extend(item.get("aliases") or [])
+        if any("pahla" in str(alias) for alias in aliases):
+            failed += 1
+            print(f"  FAIL: answer word was saved as an alias: {aliases}")
+        else:
+            print("  PASS: pahla is not saved as a song alias")
 
     print("Checking which-one listen, retry, and silence...")
     spoken: list[str] = []
@@ -640,6 +715,7 @@ def play_query(client: SpotifyClient, query: str, queries: list[str] | None = No
     if result.get("choice_transcripts"):
         print("Choice heard: " + " | ".join(str(item) for item in result.get("choice_transcripts") or []))
     if result.get("action") != "play":
+        print(f"Song was not played: {result.get('reason') or result.get('action') or 'unknown reason'}")
         if result.get("reply"):
             speak_or_print(str(result.get("reply")))
         return 0

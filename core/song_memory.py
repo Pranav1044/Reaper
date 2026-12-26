@@ -56,7 +56,7 @@ def load_memory(path: Path | None = None) -> dict[str, Any]:
                 "artist": artist,
                 "url": url,
                 "video_id": video_id,
-                "aliases": _aliases(item, cleaned_key),
+                "aliases": _safe_aliases(item, cleaned_key, song),
             }
     return {"songs": cleaned, "last": normalize(str(data.get("last") or ""))}
 
@@ -81,6 +81,26 @@ def track_from_saved(item: dict[str, str]) -> Track:
     )
 
 
+def _safe_aliases(item: dict[str, Any], key: str, song: str) -> list[str]:
+    kept: list[str] = []
+    for alias in _aliases(item, key):
+        cleaned = clean_heard_alias(alias)
+        if not cleaned and alias in {normalize(song), key}:
+            cleaned = alias
+        if cleaned and cleaned not in kept:
+            kept.append(cleaned)
+    return kept
+
+
+def clean_heard_alias(heard: str) -> str:
+    from core.song_match import choice_answer_words
+
+    blocked = choice_answer_words()
+    blocked.update({"by", "from", "artist"})
+    kept = [word for word in normalize(heard).split() if word not in blocked]
+    return " ".join(kept)
+
+
 def remember_song(
     song: str,
     artist: str,
@@ -91,7 +111,7 @@ def remember_song(
 ) -> dict[str, Any]:
     memory = load_memory(path)
     key = normalize(song)
-    aliases = _aliases({"song": song, "aliases": [heard, song]}, key)
+    aliases = _aliases({"song": song, "aliases": [clean_heard_alias(heard), song]}, key)
     same_keys = [
         existing_key
         for existing_key, item in memory["songs"].items()
@@ -103,7 +123,7 @@ def remember_song(
     ]
     for existing_key in same_keys:
         previous = memory["songs"].pop(existing_key)
-        for alias in _aliases(previous, existing_key):
+        for alias in _safe_aliases(previous, existing_key, str(previous.get("song") or "")):
             if alias not in aliases:
                 aliases.append(alias)
     memory["songs"][key] = {

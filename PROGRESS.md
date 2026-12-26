@@ -62,7 +62,7 @@ These Step 6 and Step 7 branches are not merged into `main`. Ask Pranav before m
 
 The main voice is Gemini TTS, model `gemini-3.8-flash-tts`, voice `Laomedeia`, style `cheerful, energetic and natural, speaking Hinglish`. Replies are short Hinglish, in Roman script by default.
 
-Fallbacks, in order: edge-tts with `hi-IN-SwaraNeural`, then offline pyttsx3. Live lines fall back if Gemini takes over 2 seconds, fails, or hits the quota. Common replies are cached. The microphone stays off while Reaper is speaking.
+Fallbacks, in order: edge-tts with `hi-IN-SwaraNeural`, then offline pyttsx3. Live lines fall back if Gemini takes over 5 seconds, fails, or hits the quota. Common replies are cached. The microphone stays off while Reaper is speaking.
 
 Step 4 passed on the laptop: the replies sounded cheerful and natural, and Reaper did not wake itself.
 
@@ -218,7 +218,7 @@ python controls_test.py --live
 python controls_test.py
 ```
 
-`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which artist, answer immediately with the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` forgets that song, stops it, and asks again without offering the rejected artist first. `Reaper ye gaana bhool jao`, `Reaper forget song Hope`, or `Reaper Hope bhool jao` deletes the saved song.
+`--check` runs the automated routing, control, which-one answer, and song-memory cases. `--live` opens Believer, then pauses, pauses again, resumes, skips next, and goes previous. The microphone test needs internet. Play a song, then say one English or Hinglish control command that starts with Reaper. If Reaper asks which artist, answer immediately with the artist name, `first` / `pehla` / `pahla` / `pehle wala`, or `second` / `doosra` / `dusra` / `doosre wala`. Do not press Enter and do not say Reaper. `Cancel` or `rehne do` cancels. An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting. Ask for the same unsaved song again: the first play asks, and the second play does not. `Reaper galat gaana` or `Reaper artist badlo` forgets that song, stops it, and asks again without offering the rejected artist first. `Reaper ye gaana bhool jao`, `Reaper forget song Hope`, or `Reaper Hope bhool jao` deletes the saved song.
 
 Pass: pause, resume, next, and previous work by voice. A second pause leaves the song paused. A second resume leaves the song playing. The which-one answer works without Enter and without Reaper. The first play of an unsaved song asks, and the second play uses the saved choice.
 
@@ -232,7 +232,7 @@ Not started. When Pranav asks, Step 8 builds silent auto-start and the main app 
 
 - Speech recognition often mishears the wake word as repair, rip, ripa, report, repeat, kripa, or kripya, and the Hindi forms रिपेयर, रिप, रिपोर्ट, कृपा, and कृपया.
 - Song names are often misheard. In Step 3, "Hope" was heard as "hop", and "Mudda" was ranked behind "Munda". The intended name did appear in the alternatives.
-- Gemini TTS can hang or take longer than 2 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
+- Gemini TTS can hang or take longer than 5 seconds. Live replies then fall back to edge-tts. Cache generation uses a longer timeout and must not block forever.
 - The PRD diagram image is referenced by `docs/PRD.md` and is not in this repository.
 - YouTube Music autoplay depends on the browser. The play path opens the watch URL.
 - On 26 Dec 2026 the Spotify desktop experiment played **0/5**. It resumed the previous song instead of the search result. That path stays unused.
@@ -287,7 +287,7 @@ Not started. When Pranav asks, Step 8 builds silent auto-start and the main app 
 - The style is `cheerful, energetic and natural, speaking Hinglish`.
 - Roman script is the default reply script. Devanagari versions stay in the config.
 - Common replies are pre-generated as 4 cached variations.
-- New text is generated live. If that takes over 2 seconds, fails, or hits the quota, fall back to edge-tts, then pyttsx3.
+- New text is generated live. If that takes over 5 seconds, fails, or hits the quota, fall back to edge-tts, then pyttsx3.
 - The microphone stays off while Reaper is speaking.
 
 ### Step 5
@@ -318,7 +318,7 @@ Not started. When Pranav asks, Step 8 builds silent auto-start and the main app 
 - Pause does not toggle. If the song is already paused, it stays paused. If the song is already playing, resume leaves it playing.
 - The media-key sender now uses the full 64-bit Windows INPUT size, so Windows accepts the key.
 - After `which one?`, Reaper listens immediately. The answer needs no Enter and no wake word.
-- The answer may be the artist name, `first` / `pehla` / `pehle wala`, or `second` / `doosra` / `doosre wala`. `Cancel` or `rehne do` cancels.
+- The answer is matched against the offered choices first. `first` may be heard as `pehla`, `pahla`, `pehle`, `pahle`, `पहला`, `पहले`, `pehli`, or `1`. `second` may be heard as `dusra`, `doosra`, `doosre`, `दूसरा`, `दूसरे`, or `2`. `first` plays the first offered result and its stored video ID. A new artist is searched only when the answer matches no number and no offered artist, and that result is confirmed before play or save. An answer word is never saved as a song alias. `Cancel` or `rehne do` cancels.
 - An unclear answer is asked once more. After 8 seconds of silence, Reaper stops waiting.
 - Test scripts may still use Enter. The main app must not.
 - Unsaved songs ask which artist. A successful open saves the song, artist, and link. The next play uses that saved choice.

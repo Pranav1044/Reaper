@@ -285,6 +285,7 @@ def play_song(client: SpotifyClient, query: str, open_browser: bool, queries: li
     if result.get("choice_transcripts"):
         print("Choice heard: " + " | ".join(str(item) for item in result.get("choice_transcripts") or []))
     if result.get("action") != "play":
+        print(f"Song was not played: {result.get('reason') or result.get('action') or 'unknown reason'}")
         if result.get("reply"):
             speak_or_print(str(result.get("reply")))
         return 0
