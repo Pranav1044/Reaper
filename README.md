@@ -38,4 +38,24 @@ This step needs internet. Press Enter, then say one English or Hinglish command,
 
 A pass is English and Hinglish commands, with song names, coming out usably. Check whether a misheard song name still appears in one of the alternatives.
 
+## Step 4: voice replies
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy config.example.json config.json
+python tts_test.py
+```
+
+Paste your Gemini API key into `config.json` on the `"gemini_api_key": ""` line, between the quotes. If that line is missing, run `python tts_test.py` once and it will add the line. You can also paste the key when the test asks for it. `config.json` is gitignored. Get a key from https://aistudio.google.com/apikey.
+
+
+The test uses the Gemini voice in `config.json`. The default is `Laomedeia`. It caches one version of each common reply, then speaks `Ji sir, abhi chalati hoon!`, `Ho gaya sir!`, and one live line with a song name. Extra cached variations are saved after playback. If Gemini hangs or fails, the test times out and uses edge-tts or pyttsx3. To change the voice later, edit `tts_voice` in `config.json`.
+
+A pass is a cheerful, natural Hinglish reply, while Reaper is not detected from its own voice.
+
+
+
+
+
 

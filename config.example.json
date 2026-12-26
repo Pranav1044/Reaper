@@ -2,6 +2,33 @@
   "wake_word": "reaper",
   "stt_language_primary": "en-IN",
   "stt_language_secondary": "hi-IN",
+  "gemini_api_key": "",
+  "tts_model": "gemini-3.8-flash-tts",
+  "tts_voice": "Laomedeia",
+  "tts_style": "cheerful, energetic and natural, speaking Hinglish",
+  "tts_script": "roman",
+  "tts_variations": 4,
+  "tts_live_timeout_seconds": 2,
+  "tts_cache_timeout_seconds": 20,
+  "edge_tts_voice": "hi-IN-SwaraNeural",
+  "tts_rate": "+0%",
+  "tts_pitch": "+0Hz",
+  "tts_fallback_rate": 175,
+  "tts_cache_dir": "cache/tts",
+  "replies": {
+    "ok": {
+      "roman": "Ji sir, abhi chalati hoon!",
+      "devanagari": "जी सर, अभी चलाती हूँ"
+    },
+    "done": {
+      "roman": "Ho gaya sir!",
+      "devanagari": "हो गया सर"
+    },
+    "song_not_found": {
+      "roman": "Sorry sir, yeh gaana nahi mila",
+      "devanagari": "सॉरी सर, यह गाना नहीं मिला"
+    }
+  },
   "vosk_model_dirs": [
     "models/vosk-model-small-en-us-0.15",
     "models/vosk-model-small-hi-0.22"
