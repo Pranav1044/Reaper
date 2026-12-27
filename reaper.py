@@ -255,6 +255,7 @@ def listen_for_commands(config: dict) -> int:
                     finally:
                         end_listen_duck(duck, config)
                         duck = None
+                    continue
                 detected, _heard = engine.accept(chunk)
                 if detected:
                     emit("Heard Reaper.", config)

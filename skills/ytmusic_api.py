@@ -88,6 +88,9 @@ VOLUME_MAX = 100.0
 VOLUME_FULL = 100.0
 LISTEN_DUCK_VOLUME = 20.0
 VOLUME_MATCH_EPSILON = 0.01
+VOLUME_SETTLE_TRIES = 8
+VOLUME_SETTLE_PAUSE = 0.05
+VOLUME_SEARCH_STEPS = 16
 
 _user_volume: float | None = None
 _active_duck: dict[str, Any] | None = None
@@ -142,6 +145,7 @@ def note_volume_result(level: float, muted: bool) -> None:
     if _active_duck is not None:
         _active_duck["restore_to"] = float(level)
         _active_duck["stay_muted"] = bool(muted)
+        _active_duck["volume_changed"] = True
 
 
 def log_volume_change(
@@ -203,6 +207,80 @@ def write_volume(
     return status == 204
 
 
+def read_volume_after_write(
+    previous: float | None,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> tuple[float, bool] | None:
+    pause = sleeper or time.sleep
+    last: tuple[float, bool] | None = None
+    for attempt in range(VOLUME_SETTLE_TRIES):
+        current = read_volume_state(config, http=http)
+        if current is not None:
+            last = current
+            if previous is None or not volumes_match(current[0], previous):
+                return current
+        if attempt + 1 < VOLUME_SETTLE_TRIES:
+            pause(VOLUME_SETTLE_PAUSE)
+    return last
+
+
+def restore_volume_state(
+    target_state: float,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> bool:
+    """Bring GET /api/v1/volume state back to target_state using only volume GET and POST."""
+    target = clamp_volume(target_state)
+    current = read_volume_state(config, http=http)
+    if current is not None and volumes_match(current[0], target):
+        return True
+    before = None if current is None else current[0]
+    if not write_volume(target, config, http=http):
+        return False
+    after = read_volume_after_write(before, config, http=http, sleeper=sleeper)
+    if after is not None and volumes_match(after[0], target):
+        return True
+
+    low = VOLUME_MIN
+    high = VOLUME_MAX
+    best_write = target
+    best_error = abs((after[0] if after is not None else target) - target)
+    for _step in range(VOLUME_SEARCH_STEPS):
+        mid = (low + high) / 2.0
+        previous = None if after is None else after[0]
+        if not write_volume(mid, config, http=http):
+            return False
+        after = read_volume_after_write(previous, config, http=http, sleeper=sleeper)
+        if after is None:
+            continue
+        error = abs(after[0] - target)
+        if error < best_error:
+            best_error = error
+            best_write = mid
+        if volumes_match(after[0], target):
+            return True
+        if after[0] < target:
+            low = mid
+        else:
+            high = mid
+    if after is None or not volumes_match(after[0], target):
+        write_volume(best_write, config, http=http)
+        after = read_volume_after_write(
+            None if after is None else after[0],
+            config,
+            http=http,
+            sleeper=sleeper,
+        )
+        if after is not None:
+            best_error = abs(after[0] - target)
+    return best_error <= 1.0
+
+
 def write_mute_state(
     muted: bool,
     config: dict[str, Any] | None = None,
@@ -260,6 +338,7 @@ def begin_listen_duck(
         "restore_to": intended,
         "stay_muted": muted,
         "started_muted": muted,
+        "volume_changed": False,
     }
     _active_duck = session
     return session
@@ -271,16 +350,37 @@ def end_listen_duck(
     *,
     http: HttpFn | None = None,
 ) -> None:
-    """Restore the intended song volume. Ducking never replaces the saved level."""
+    """Restore the intended song volume after the reply. Never restore the ducked level."""
     global _active_duck
     if not session:
         _active_duck = None
         return
-    restore_to = float(session.get("restore_to", session["original"]))
+    original = float(session["original"])
+    ducked_to = float(session.get("ducked_to", original))
+    restore_to = float(session.get("restore_to", original))
     stay_muted = bool(session.get("stay_muted"))
-    write_volume(restore_to, config, http=http)
+    volume_changed = bool(session.get("volume_changed"))
+    if (
+        not volume_changed
+        and volumes_match(restore_to, ducked_to)
+        and original > ducked_to + VOLUME_MATCH_EPSILON
+    ):
+        restore_to = original
+        volume_changed = False
+    before = read_volume_state(config, http=http)
+    before_level = ducked_to if before is None else before[0]
+    if volume_changed:
+        write_volume(restore_to, config, http=http)
+    else:
+        restore_volume_state(restore_to, config, http=http)
     write_mute_state(stay_muted, config, http=http)
     remember_volume_level(restore_to)
+    after = read_volume_state(config, http=http)
+    after_level = restore_to if after is None else after[0]
+    log_line(
+        f"volume restore before={before_level:g} after={after_level:g} target={restore_to:g}",
+        config,
+    )
     _active_duck = None
 
 

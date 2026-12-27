@@ -412,6 +412,7 @@ class FakeApi:
         self.playing = not empty
         self.paused = False
         self.volume = 80.0
+        self.written_volume = 80.0
         self.muted = False
         self.search = search or sample_search_payload()
         self.media_type = media_type
@@ -425,6 +426,9 @@ class FakeApi:
             ),
             "lijiye-long": ("Naihar Se Apna Manga Lijiye", "Pawan Singh & Sona Singh"),
         }
+
+    def read_from_write(self, written: float) -> float:
+        return written
 
     def __call__(
         self,
@@ -511,7 +515,9 @@ class FakeApi:
         if path == "/api/v1/volume" and method == "GET":
             return 200, {"state": self.volume, "isMuted": self.muted}
         if path == "/api/v1/volume" and method == "POST":
-            self.volume = float((body or {}).get("volume"))
+            written = float((body or {}).get("volume"))
+            self.written_volume = written
+            self.volume = self.read_from_write(written)
             return 204, None
         if path == "/api/v1/toggle-mute" and method == "POST":
             self.muted = not self.muted
@@ -1348,8 +1354,34 @@ def check_speak_ducks_volume() -> bool:
     run_text = RUN_PATH.read_text(encoding="utf-8")
     if "begin_listen_duck" not in run_text or "end_listen_duck" not in run_text:
         ok = fail("duck", "reaper.py must lower song volume when Reaper is heard") and ok
+    if "continue" not in run_text:
+        ok = fail("duck", "reaper.py must restore volume after the reply") and ok
     if "Heard Reaper." not in run_text:
         ok = fail("duck", "reaper.py must duck after the wake word") and ok
+
+    class SplitScaleApi(FakeApi):
+        def read_from_write(self, written: float) -> float:
+            return written / 2.0
+
+    split = SplitScaleApi()
+    split.written_volume = 80.0
+    split.volume = 40.0
+    split_config = _volume_config(split)
+    reset_volume_memory()
+    split_session = begin_listen_duck(
+        split_config,
+        http=split,
+        api_ready=lambda base: True,
+    )
+    ducked_split = split.volume
+    end_listen_duck(split_session, split_config, http=split)
+    if ducked_split >= 40.0:
+        ok = fail("duck", f"split-scale duck did not lower volume: {ducked_split}") and ok
+    if abs(split.volume - 40.0) > 0.05:
+        ok = fail("duck", f"split-scale restore left GET volume at {split.volume}") and ok
+    if split.written_volume == 20.0:
+        ok = fail("duck", "restore wrote the lowered volume") and ok
+    reset_volume_memory()
     return pass_("wake lowers song volume, then restores it") if ok else False
 
 
