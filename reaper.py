@@ -27,6 +27,7 @@ from skills.ytmusic_api import (
     unmute_song,
     volume_down,
     volume_full,
+    volume_set,
     volume_up,
 )
 
@@ -84,18 +85,7 @@ def play_song(song_name: str, config: dict) -> int:
     return 0
 
 
-def _run_control(intent: str, config: dict) -> None:
-    actions = {
-        "pause": pause_song,
-        "resume": resume_song,
-        "next": skip_next,
-        "previous": skip_previous,
-        "volume_up": volume_up,
-        "volume_down": volume_down,
-        "volume_full": volume_full,
-        "mute": mute_song,
-        "unmute": unmute_song,
-    }
+def _run_control(intent: str, config: dict, volume_level: float | None = None) -> None:
     replies = {
         "pause": "Rok diya sir",
         "resume": "Wapas chala diya sir",
@@ -104,14 +94,35 @@ def _run_control(intent: str, config: dict) -> None:
         "volume_up": "Awaaz badha di sir",
         "volume_down": "Awaaz kam kar di sir",
         "volume_full": "Awaaz poori kar di sir",
+        "volume_set": "Awaaz set kar di sir",
         "mute": "Awaaz band kar di sir",
         "unmute": "Awaaz chalu kar di sir",
     }
-    action = actions.get(intent)
-    if action is None:
-        return
     try:
-        action(config=config)
+        if intent == "pause":
+            pause_song(config=config)
+        elif intent == "resume":
+            resume_song(config=config)
+        elif intent == "next":
+            skip_next(config=config)
+        elif intent == "previous":
+            skip_previous(config=config)
+        elif intent == "volume_up":
+            volume_up(volume_level, config=config)
+        elif intent == "volume_down":
+            volume_down(volume_level, config=config)
+        elif intent == "volume_full":
+            volume_full(config=config)
+        elif intent == "volume_set":
+            if volume_level is None:
+                raise YtmApiError("No volume level was given.")
+            volume_set(volume_level, config=config)
+        elif intent == "mute":
+            mute_song(config=config)
+        elif intent == "unmute":
+            unmute_song(config=config)
+        else:
+            return
         emit(replies.get(intent) or f"{intent.capitalize()} sent through the API.", config, speak=True)
     except YtmApiError as error:
         speak_api_failure(str(error), config)
@@ -220,10 +231,11 @@ def listen_for_commands(config: dict) -> int:
                             "volume_up",
                             "volume_down",
                             "volume_full",
+                            "volume_set",
                             "mute",
                             "unmute",
                         }:
-                            _run_control(str(routed.intent), config)
+                            _run_control(str(routed.intent), config, routed.volume_level)
                             drain_microphone(stream, engine, recent)
                             continue
                         if routed.intent == "play" or routed.needs_song:

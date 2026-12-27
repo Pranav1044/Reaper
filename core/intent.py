@@ -11,6 +11,7 @@ from typing import Any
 
 from core.config import PROJECT_ROOT, load_config
 from core.speech_to_text import LANGUAGES
+from core.volume_level import parse_volume_command
 
 DEFAULT_COMMANDS_FILE = "commands.json"
 PUNCTUATION = re.compile(r"[^\w\s\u0900-\u097F]+", re.UNICODE)
@@ -26,10 +27,11 @@ CONTROL_ORDER = (
     "volume_up",
     "volume_down",
     "volume_full",
+    "volume_set",
     "next",
     "previous",
 )
-VOLUME_INTENTS = ("unmute", "mute", "volume_up", "volume_down", "volume_full")
+VOLUME_INTENTS = ("unmute", "mute", "volume_up", "volume_down", "volume_full", "volume_set")
 VOLUME_SPELLINGS = {
     "awaz": "awaaz",
     "aavaj": "awaaz",
@@ -56,6 +58,7 @@ class RoutedCommand:
     reply: str = ""
     alternatives: list[str] = field(default_factory=list)
     conflict: list[str] = field(default_factory=list)
+    volume_level: float | None = None
 
     @property
     def matched(self) -> bool:
@@ -164,6 +167,8 @@ def command_follows(remainder: str, commands: dict[str, Any]) -> bool:
     if not remainder:
         return False
     spoken = canonicalize_volume_speech(remainder)
+    if parse_volume_command(spoken):
+        return True
     for intent in (*CONTROL_ORDER, "wrong_song", "forget_song", "play"):
         if first_phrase(spoken, intent_phrases(commands, intent)):
             return True
@@ -253,6 +258,7 @@ def make_result(
     wake_word_heard: bool,
     commands: dict[str, Any],
     ignored: bool = False,
+    volume_level: float | None = None,
 ) -> RoutedCommand:
     needs_song = intent == "play" and not song_query
     reply = ""
@@ -279,6 +285,7 @@ def make_result(
         ignored=ignored,
         needs_song=needs_song,
         reply=reply,
+        volume_level=volume_level,
     )
 
 
@@ -303,6 +310,22 @@ def route_text(
             ignored=True,
         )
 
+    parsed_volume = parse_volume_command(remainder)
+    if parsed_volume is not None:
+        intent, level = parsed_volume
+        spec = intent_spec(catalog, intent)
+        return make_result(
+            intent=intent,
+            action=str(spec.get("action") or intent),
+            phrase=remainder,
+            song_query="",
+            transcript=transcript,
+            language=language,
+            wake_word_heard=True,
+            commands=catalog,
+            volume_level=level,
+        )
+
     for intent in (
         "pause",
         "resume",
@@ -314,6 +337,7 @@ def route_text(
         "volume_up",
         "volume_down",
         "volume_full",
+        "volume_set",
         "wrong_song",
         "forget_song",
     ):

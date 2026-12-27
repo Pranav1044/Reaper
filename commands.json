@@ -143,7 +143,8 @@
     "volume_down": "Awaaz kam kar di sir",
     "mute": "Awaaz band kar di sir",
     "unmute": "Awaaz chalu kar di sir",
-    "volume_full": "Awaaz poori kar di sir"
+    "volume_full": "Awaaz poori kar di sir",
+    "volume_set": "Awaaz set kar di sir"
   },
   "intents": {
     "pause": {
@@ -403,6 +404,10 @@
         "आवाज़ पूरी",
         "आवाज पूरी"
       ]
+    },
+    "volume_set": {
+      "action": "volume_set",
+      "phrases": []
     },
     "play": {
       "action": "play",

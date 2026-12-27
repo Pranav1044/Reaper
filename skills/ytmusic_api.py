@@ -89,7 +89,7 @@ VOLUME_FULL = 100.0
 LISTEN_DUCK_VOLUME = 20.0
 VOLUME_MATCH_EPSILON = 0.01
 
-_saved_volume: float | None = None
+_user_volume: float | None = None
 _active_duck: dict[str, Any] | None = None
 
 
@@ -106,26 +106,34 @@ def volumes_match(left: float, right: float) -> bool:
 
 
 def reset_volume_memory() -> None:
-    global _saved_volume, _active_duck
-    _saved_volume = None
+    global _user_volume, _active_duck
+    _user_volume = None
     _active_duck = None
 
 
 def saved_volume_level() -> float | None:
-    return _saved_volume
+    return _user_volume
+
+
+def user_volume_level() -> float | None:
+    return _user_volume
 
 
 def remember_volume_level(level: float) -> float:
-    global _saved_volume
-    _saved_volume = clamp_volume(level)
-    return _saved_volume
+    global _user_volume
+    _user_volume = clamp_volume(level)
+    return _user_volume
 
 
 def working_volume_level(state: float, muted: bool) -> float:
-    if muted and _saved_volume is not None:
-        return _saved_volume
     if _active_duck is not None:
+        if _user_volume is not None:
+            return _user_volume
         return float(_active_duck.get("restore_to", _active_duck["original"]))
+    if muted and _user_volume is not None:
+        return _user_volume
+    if _user_volume is not None and not muted:
+        return float(state)
     return float(state)
 
 
@@ -134,6 +142,14 @@ def note_volume_result(level: float, muted: bool) -> None:
     if _active_duck is not None:
         _active_duck["restore_to"] = float(level)
         _active_duck["stay_muted"] = bool(muted)
+
+
+def log_volume_change(
+    before: float,
+    after: float,
+    config: dict[str, Any] | None = None,
+) -> None:
+    log_line(f"volume before={before:g} after={after:g}", config)
 
 
 def read_volume_state(
@@ -221,7 +237,7 @@ def begin_listen_duck(
     http: HttpFn | None = None,
     api_ready: Callable[[str], bool] | None = None,
 ) -> dict[str, Any] | None:
-    """Save the song volume and lower it to 20 as soon as Reaper is woken."""
+    """Save the live song volume as user_volume, then lower it. Never save the ducked level."""
     global _active_duck
     settings = dict(config or load_config())
     info = api_settings(settings)
@@ -232,11 +248,7 @@ def begin_listen_duck(
     if current is None:
         return None
     state, muted = current
-    if muted and _saved_volume is not None:
-        intended = _saved_volume
-    else:
-        intended = float(state)
-        remember_volume_level(intended)
+    intended = remember_volume_level(float(state))
     ducked_to = state
     if state > LISTEN_DUCK_VOLUME:
         if not write_volume(LISTEN_DUCK_VOLUME, settings, http=http):
@@ -268,8 +280,7 @@ def end_listen_duck(
     stay_muted = bool(session.get("stay_muted"))
     write_volume(restore_to, config, http=http)
     write_mute_state(stay_muted, config, http=http)
-    if not stay_muted:
-        remember_volume_level(restore_to)
+    remember_volume_level(restore_to)
     _active_duck = None
 
 
@@ -1422,26 +1433,30 @@ def change_player_volume(
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
-    base = working_volume_level(state, muted)
-    return apply_volume_level(
-        base + delta,
+    before = working_volume_level(state, muted)
+    after = apply_volume_level(
+        before + delta,
         muted=False,
         config=config,
         http=http,
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
+    log_volume_change(before, after, config)
+    return after
 
 
 def volume_up(
+    amount: float | None = None,
     *,
     config: dict[str, Any] | None = None,
     http: HttpFn | None = None,
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
 ) -> float:
+    step = VOLUME_UP_STEP if amount is None else float(amount)
     return change_player_volume(
-        VOLUME_UP_STEP,
+        step,
         config=config,
         http=http,
         ensure_app=ensure_app,
@@ -1450,19 +1465,48 @@ def volume_up(
 
 
 def volume_down(
+    amount: float | None = None,
     *,
     config: dict[str, Any] | None = None,
     http: HttpFn | None = None,
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
 ) -> float:
+    step = VOLUME_DOWN_STEP if amount is None else float(amount)
     return change_player_volume(
-        -VOLUME_DOWN_STEP,
+        -step,
         config=config,
         http=http,
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
+
+
+def volume_set(
+    level: float,
+    *,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> float:
+    state, muted = read_player_volume(
+        config=config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    before = working_volume_level(state, muted)
+    after = apply_volume_level(
+        level,
+        muted=False,
+        config=config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    log_volume_change(before, after, config)
+    return after
 
 
 def volume_full(
@@ -1472,7 +1516,14 @@ def volume_full(
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
 ) -> float:
-    return apply_volume_level(
+    state, muted = read_player_volume(
+        config=config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    before = working_volume_level(state, muted)
+    after = apply_volume_level(
         VOLUME_FULL,
         muted=False,
         config=config,
@@ -1480,6 +1531,8 @@ def volume_full(
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
+    log_volume_change(before, after, config)
+    return after
 
 
 def mute_song(
@@ -1505,6 +1558,7 @@ def mute_song(
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
+    log_volume_change(level, level, config)
     return True
 
 
@@ -1521,7 +1575,8 @@ def unmute_song(
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
-    level = _saved_volume if _saved_volume is not None else working_volume_level(state, muted)
+    before = working_volume_level(state, muted)
+    level = _user_volume if _user_volume is not None else before
     apply_volume_level(
         level,
         muted=False,
@@ -1530,6 +1585,7 @@ def unmute_song(
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
+    log_volume_change(before, level, config)
     return False
 
 

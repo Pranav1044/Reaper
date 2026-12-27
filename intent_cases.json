@@ -731,5 +731,41 @@
   {
     "text": "Reaper awaz puri",
     "intent": "volume_full"
+  },
+  {
+    "text": "Reaper awaaz 50%",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper awaaz 50 percent",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper volume 50",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper awaaz pachas karo",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper आवाज़ पचास करो",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper 50% karo",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper 50% badhao",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper badhao 50%",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper 50% kam karo",
+    "intent": "volume_down"
   }
 ]
