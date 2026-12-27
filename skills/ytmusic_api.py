@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+if os.name == "nt":
+    import winreg
+
 from core.config import PROJECT_ROOT, ensure_local_config, load_config, save_config
 from core.song_match import Track, score_track, split_song_artist
 from skills.ytmusic import _walk_tracks
@@ -23,14 +26,12 @@ DEFAULT_AUTH_ID = "reaper"
 INSERT_AFTER_CURRENT = "INSERT_AFTER_CURRENT_VIDEO"
 API_TIMEOUT_SECONDS = 20
 AUTH_TIMEOUT_SECONDS = 90
-START_WAIT_SECONDS = 40
+START_WAIT_SECONDS = 30
 QUEUE_WAIT_SECONDS = 8
-SW_SHOWMINNOACTIVE = 7
-APP_PROCESS_NAMES = (
-    "YouTube Music.exe",
-    "pear-desktop.exe",
-    "Pear Desktop.exe",
-)
+SW_HIDE = 0
+APP_EXE_NAME = "YouTube Music.exe"
+APP_PROCESS_NAMES = (APP_EXE_NAME,)
+CREATE_NO_WINDOW = 0x08000000
 HttpFn = Callable[..., tuple[int, Any]]
 
 
@@ -101,6 +102,20 @@ def request_plan(auth_id: str = DEFAULT_AUTH_ID, query: str = "", video_id: str 
             "body": queue_body(video_id),
         },
         {
+            "name": "queue_end",
+            "method": "POST",
+            "path": "/api/v1/queue",
+            "auth": True,
+            "body": {"videoId": video_id},
+        },
+        {
+            "name": "queue_index",
+            "method": "PATCH",
+            "path": "/api/v1/queue",
+            "auth": True,
+            "body": {"index": 0},
+        },
+        {
             "name": "next",
             "method": "POST",
             "path": "/api/v1/next",
@@ -108,9 +123,23 @@ def request_plan(auth_id: str = DEFAULT_AUTH_ID, query: str = "", video_id: str 
             "body": None,
         },
         {
+            "name": "play",
+            "method": "POST",
+            "path": "/api/v1/play",
+            "auth": True,
+            "body": None,
+        },
+        {
             "name": "song",
             "method": "GET",
             "path": "/api/v1/song",
+            "auth": True,
+            "body": None,
+        },
+        {
+            "name": "queue_info",
+            "method": "GET",
+            "path": "/api/v1/queue",
             "auth": True,
             "body": None,
         },
@@ -161,15 +190,27 @@ def http_request(
         raise YtmApiError(f"YouTube Music API request failed: {error}") from error
 
 
-def api_port_open(base: str, timeout: float = 1.0) -> bool:
-    parsed = urlparse(base)
-    host = parsed.hostname or "127.0.0.1"
-    port = parsed.port or 80
+def api_responds(base: str, timeout: float = 1.0) -> bool:
+    """Return True when the API host sends any HTTP response."""
+    request = urllib.request.Request(base, method="GET")
     try:
-        with socket.create_connection((host, port), timeout=timeout):
+        with urllib.request.urlopen(request, timeout=timeout):
             return True
-    except OSError:
-        return False
+    except urllib.error.HTTPError:
+        return True
+    except (urllib.error.URLError, TimeoutError, socket.timeout, OSError):
+        parsed = urlparse(base)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 80
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return True
+        except OSError:
+            return False
+
+
+def api_port_open(base: str, timeout: float = 1.0) -> bool:
+    return api_responds(base, timeout=timeout)
 
 
 def app_process_running() -> bool:
@@ -187,43 +228,183 @@ def app_process_running() -> bool:
     return any(name.lower() in lowered for name in APP_PROCESS_NAMES)
 
 
+def _add_exe(found: list[Path], path: Path) -> None:
+    try:
+        resolved = path.expanduser()
+    except OSError:
+        return
+    if resolved.is_file() and resolved.name.lower() == APP_EXE_NAME.lower() and resolved not in found:
+        found.append(resolved)
+
+
+def _exe_from_display_icon(value: str) -> Path | None:
+    text = str(value or "").strip().strip('"')
+    if not text:
+        return None
+    if "," in text:
+        text = text.rsplit(",", 1)[0].strip().strip('"')
+    path = Path(text)
+    if path.name.lower() == APP_EXE_NAME.lower():
+        return path
+    return None
+
+
+def _registry_app_paths() -> list[Path]:
+    if os.name != "nt":
+        return []
+    found: list[Path] = []
+    roots = (
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+    )
+    for hive, key_name in roots:
+        try:
+            key = winreg.OpenKey(hive, key_name)
+        except OSError:
+            continue
+        index = 0
+        while True:
+            try:
+                sub_name = winreg.EnumKey(key, index)
+            except OSError:
+                break
+            index += 1
+            try:
+                sub = winreg.OpenKey(key, sub_name)
+            except OSError:
+                continue
+            values: dict[str, str] = {}
+            for value_name in ("DisplayName", "DisplayIcon", "InstallLocation"):
+                try:
+                    values[value_name] = str(winreg.QueryValueEx(sub, value_name)[0] or "")
+                except OSError:
+                    values[value_name] = ""
+            winreg.CloseKey(sub)
+            label = values["DisplayName"].lower()
+            if "youtube music" not in label and "youtubemusic" not in label.replace(" ", ""):
+                continue
+            icon = _exe_from_display_icon(values["DisplayIcon"])
+            if icon is not None:
+                _add_exe(found, icon)
+            location = values["InstallLocation"].strip().strip('"')
+            if location:
+                _add_exe(found, Path(location) / APP_EXE_NAME)
+        winreg.CloseKey(key)
+    return found
+
+
+def _shortcut_target(path: Path) -> Path | None:
+    if os.name != "nt":
+        return None
+    escaped = str(path).replace("'", "''")
+    script = (
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('"
+        + escaped
+        + "'); Write-Output $s.TargetPath"
+    )
+    try:
+        output = subprocess.check_output(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                script,
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    target = output.strip().strip('"')
+    return Path(target) if target else None
+
+
+def _start_menu_app_paths() -> list[Path]:
+    found: list[Path] = []
+    roots = [
+        Path(os.environ.get("APPDATA") or "") / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+        Path(os.environ.get("PROGRAMDATA") or "") / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        try:
+            shortcuts = list(root.rglob("*.lnk"))
+        except OSError:
+            continue
+        for shortcut in shortcuts:
+            if "youtube music" not in shortcut.stem.lower():
+                continue
+            target = _shortcut_target(shortcut)
+            if target is not None:
+                _add_exe(found, target)
+    return found
+
+
+def _walk_for_exe(root: Path, max_depth: int = 4) -> list[Path]:
+    found: list[Path] = []
+    if not root.is_dir():
+        return found
+    root_depth = len(root.parts)
+    try:
+        for current, dirs, files in os.walk(root):
+            depth = len(Path(current).parts) - root_depth
+            if depth >= max_depth:
+                dirs[:] = []
+            if APP_EXE_NAME in files:
+                _add_exe(found, Path(current) / APP_EXE_NAME)
+    except OSError:
+        return found
+    return found
+
+
 def candidate_app_paths() -> list[Path]:
     local = Path(os.environ.get("LOCALAPPDATA") or "")
     program_files = Path(os.environ.get("PROGRAMFILES") or r"C:\Program Files")
     program_files_x86 = Path(os.environ.get("PROGRAMFILES(X86)") or r"C:\Program Files (x86)")
     names = (
-        Path("Programs") / "youtube-music" / "YouTube Music.exe",
-        Path("Programs") / "YouTube Music" / "YouTube Music.exe",
-        Path("youtube-music") / "YouTube Music.exe",
-        Path("Programs") / "pear-desktop" / "Pear Desktop.exe",
-        Path("Programs") / "pear-desktop" / "pear-desktop.exe",
-        Path("Programs") / "Pear Desktop" / "Pear Desktop.exe",
-        Path("pear-desktop") / "Pear Desktop.exe",
+        Path("Programs") / "youtube-music" / APP_EXE_NAME,
+        Path("Programs") / "YouTube Music" / APP_EXE_NAME,
+        Path("youtube-music") / APP_EXE_NAME,
+        Path("YouTube Music") / APP_EXE_NAME,
     )
-    roots = [local, program_files, program_files_x86]
     found: list[Path] = []
-    for root in roots:
+    for root in (local, program_files, program_files_x86):
         if not str(root):
             continue
         for name in names:
-            path = root / name
-            if path.is_file() and path not in found:
-                found.append(path)
+            _add_exe(found, root / name)
+        for path in _walk_for_exe(root / "Programs"):
+            _add_exe(found, path)
+    for path in _registry_app_paths():
+        _add_exe(found, path)
+    for path in _start_menu_app_paths():
+        _add_exe(found, path)
     return found
 
 
-def start_app_minimised(exe: Path) -> None:
+def start_app_hidden(exe: Path) -> None:
     if os.name != "nt":
-        raise YtmApiError("Starting YouTube Music minimised is only possible on Windows.")
+        raise YtmApiError("Starting YouTube Music hidden is only possible on Windows.")
     startupinfo = subprocess.STARTUPINFO()
     startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = SW_SHOWMINNOACTIVE
+    startupinfo.wShowWindow = SW_HIDE
     subprocess.Popen(
         [str(exe)],
         startupinfo=startupinfo,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        creationflags=CREATE_NO_WINDOW,
     )
+
+
+def start_app_minimised(exe: Path) -> None:
+    start_app_hidden(exe)
 
 
 def ensure_app_api(
@@ -236,40 +417,39 @@ def ensure_app_api(
     sleeper: Callable[[float], None] | None = None,
     wait_seconds: float = START_WAIT_SECONDS,
 ) -> None:
-    check_port = port_open or api_port_open
+    check_port = port_open or api_responds
     check_process = process_running or app_process_running
     locate = find_apps or candidate_app_paths
-    launch = starter or start_app_minimised
+    launch = starter or start_app_hidden
     pause = sleeper or time.sleep
 
     if check_port(base):
         return
 
-    if check_process():
-        deadline = time.time() + wait_seconds
-        while time.time() < deadline:
-            if check_port(base):
-                return
-            pause(0.5)
-        raise YtmApiError(
-            "YouTube Music is running, but the API at "
-            f"{base} is not reachable. Enable the API Server plugin on port 26538."
-        )
+    started = False
+    if not check_process():
+        apps = locate()
+        if not apps:
+            raise YtmApiError(
+                "YouTube Music is not running, and YouTube Music.exe was not found, "
+                "so it could not be started hidden."
+            )
+        launch(apps[0])
+        started = True
 
-    apps = locate()
-    if not apps:
-        raise YtmApiError(
-            "YouTube Music is not running, and starting it minimised is not possible "
-            "because the app executable was not found."
-        )
-    launch(apps[0])
     deadline = time.time() + wait_seconds
     while time.time() < deadline:
         if check_port(base):
             return
         pause(0.5)
+    if started:
+        raise YtmApiError(
+            f"Started YouTube Music hidden, but {base} did not respond within {int(wait_seconds)} seconds."
+        )
     raise YtmApiError(
-        f"Started {apps[0].name} minimised, but the API at {base} did not become reachable."
+        "YouTube Music is running, but the API at "
+        f"{base} did not respond within {int(wait_seconds)} seconds. "
+        "Enable the API Server plugin on port 26538."
     )
 
 
@@ -374,6 +554,36 @@ def _api_call(
     return payload
 
 
+def wait_for_player(
+    call: Callable[[str, str, dict[str, Any] | None, set[int]], Any],
+    *,
+    sleeper: Callable[[float], None],
+    wait_seconds: float = START_WAIT_SECONDS,
+) -> tuple[int, Any]:
+    deadline = time.time() + wait_seconds
+    last_error = "player did not become ready"
+    while time.time() < deadline:
+        try:
+            payload = call("GET", "/api/v1/song", None, {200, 204})
+            return (200 if isinstance(payload, dict) else 204), payload
+        except YtmApiError as error:
+            last_error = str(error)
+            sleeper(0.5)
+    raise YtmApiError(
+        f"YouTube Music API responded, but the player was not ready within {int(wait_seconds)} seconds: {last_error}"
+    )
+
+
+def _song_fields(payload: Any) -> tuple[str, str, str]:
+    if not isinstance(payload, dict):
+        return "", "", ""
+    return (
+        str(payload.get("videoId") or ""),
+        str(payload.get("title") or ""),
+        str(payload.get("artist") or ""),
+    )
+
+
 def play_typed_song(
     query: str,
     *,
@@ -419,32 +629,58 @@ def play_typed_song(
                 expected=expected,
             )
 
+    song_status, song_payload = wait_for_player(call, sleeper=pause)
+    queue_status = 204
+    try:
+        queue_payload = call("GET", "/api/v1/queue", None, {200, 204})
+        queue_status = 200 if queue_payload is not None else 204
+    except YtmApiError:
+        queue_status = 204
+
     search_payload = call("POST", "/api/v1/search", search_body(song_name), {200})
     track = best_search_track(song_name, search_payload)
-    call("POST", "/api/v1/queue", queue_body(track.id), {204})
-
-    deadline = time.time() + QUEUE_WAIT_SECONDS
+    nothing_playing = song_status == 204 or queue_status == 204
     queued = False
-    while time.time() < deadline:
-        try:
-            next_payload = call("GET", "/api/v1/queue/next", None, {200, 204})
-        except YtmApiError:
-            next_payload = None
-        if isinstance(next_payload, dict) and str(next_payload.get("videoId") or "") == track.id:
-            queued = True
-            break
-        pause(0.4)
 
-    call("POST", "/api/v1/next", None, {204})
+    if nothing_playing:
+        call("POST", "/api/v1/queue", {"videoId": track.id}, {204})
+        deadline = time.time() + QUEUE_WAIT_SECONDS
+        while time.time() < deadline:
+            try:
+                queued_payload = call("GET", "/api/v1/queue", None, {200, 204})
+            except YtmApiError:
+                queued_payload = None
+            if queued_payload is not None:
+                queued = True
+                break
+            pause(0.4)
+        call("PATCH", "/api/v1/queue", {"index": 0}, {204})
+        call("POST", "/api/v1/play", None, {204})
+    else:
+        call("POST", "/api/v1/queue", queue_body(track.id), {204})
+        deadline = time.time() + QUEUE_WAIT_SECONDS
+        while time.time() < deadline:
+            try:
+                next_payload = call("GET", "/api/v1/queue/next", None, {200, 204})
+            except YtmApiError:
+                next_payload = None
+            if isinstance(next_payload, dict) and str(next_payload.get("videoId") or "") == track.id:
+                queued = True
+                break
+            pause(0.4)
+        call("POST", "/api/v1/next", None, {204})
+
     pause(0.6)
-    song_payload = call("GET", "/api/v1/song", None, {200, 204})
+    deadline = time.time() + QUEUE_WAIT_SECONDS
     playing_id = ""
     playing_title = ""
     playing_artist = ""
-    if isinstance(song_payload, dict):
-        playing_id = str(song_payload.get("videoId") or "")
-        playing_title = str(song_payload.get("title") or "")
-        playing_artist = str(song_payload.get("artist") or "")
+    while time.time() < deadline:
+        song_payload = call("GET", "/api/v1/song", None, {200, 204})
+        playing_id, playing_title, playing_artist = _song_fields(song_payload)
+        if playing_id == track.id:
+            break
+        pause(0.4)
 
     result = {
         "query": song_name,
@@ -452,6 +688,7 @@ def play_typed_song(
         "title": track.name,
         "artist": track.artist_label,
         "queued_next": queued,
+        "fresh_start": nothing_playing,
         "playing_id": playing_id,
         "playing_title": playing_title,
         "playing_artist": playing_artist,

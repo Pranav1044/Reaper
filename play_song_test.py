@@ -10,12 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from skills.ytmusic_api import (
+    APP_EXE_NAME,
     DEFAULT_API_BASE,
     DEFAULT_AUTH_ID,
     INSERT_AFTER_CURRENT,
+    START_WAIT_SECONDS,
+    SW_HIDE,
     YtmApiError,
     api_settings,
     best_search_track,
+    ensure_app_api,
     play_typed_song,
     queue_body,
     request_plan,
@@ -118,6 +122,21 @@ def check_api_definition() -> bool:
     if "204" not in (nxt.get("responses") or {}):
         ok = fail("next 204", "POST /api/v1/next must succeed with 204") and ok
 
+    play = schema_for(api, "/api/v1/play", "post")
+    if "204" not in (play.get("responses") or {}):
+        ok = fail("play 204", "POST /api/v1/play must succeed with 204") and ok
+
+    queue_get = schema_for(api, "/api/v1/queue", "get")
+    if "200" not in (queue_get.get("responses") or {}) or "204" not in (queue_get.get("responses") or {}):
+        ok = fail("queue get", "GET /api/v1/queue must document 200 and 204") and ok
+
+    queue_patch = schema_for(api, "/api/v1/queue", "patch")
+    patch_schema = request_schema(queue_patch)
+    if patch_schema.get("required") != ["index"]:
+        ok = fail("queue index", "PATCH /api/v1/queue must require index") and ok
+    if "204" not in (queue_patch.get("responses") or {}):
+        ok = fail("queue patch 204", "PATCH /api/v1/queue must succeed with 204") and ok
+
     song = schema_for(api, "/api/v1/song", "get")
     song_required = set(json_schema(song, "200").get("required") or [])
     if not {"title", "artist", "videoId"}.issubset(song_required):
@@ -176,6 +195,32 @@ def check_request_plan() -> bool:
     if nxt["method"] != "POST" or nxt["path"] != "/api/v1/next" or nxt["body"] is not None or not nxt["auth"]:
         ok = fail("next request", f"unexpected next request: {nxt}") and ok
 
+    queue_end = by_name["queue_end"]
+    end_schema = request_schema(schema_for(api, "/api/v1/queue", "post"))
+    end_body = queue_end["body"] or {}
+    end_missing = [key for key in (end_schema.get("required") or []) if key not in end_body]
+    end_extra = [key for key in end_body if key not in (end_schema.get("properties") or {})]
+    if queue_end["method"] != "POST" or queue_end["path"] != "/api/v1/queue" or end_missing or end_extra:
+        ok = fail("empty queue add", f"missing={end_missing} extra={end_extra} body={end_body}") and ok
+
+    queue_index = by_name["queue_index"]
+    patch_schema = request_schema(schema_for(api, "/api/v1/queue", "patch"))
+    index_body = queue_index["body"] or {}
+    index_missing = [key for key in (patch_schema.get("required") or []) if key not in index_body]
+    index_extra = [key for key in index_body if key not in (patch_schema.get("properties") or {})]
+    if (
+        queue_index["method"] != "PATCH"
+        or queue_index["path"] != "/api/v1/queue"
+        or index_missing
+        or index_extra
+        or index_body.get("index") != 0
+    ):
+        ok = fail("queue index request", f"missing={index_missing} extra={index_extra} body={index_body}") and ok
+
+    play = by_name["play"]
+    if play["method"] != "POST" or play["path"] != "/api/v1/play" or play["body"] is not None or not play["auth"]:
+        ok = fail("play request", f"unexpected play request: {play}") and ok
+
     if search_body("Liggi") != {"query": "Liggi"}:
         ok = fail("search helper", "search_body must send only query") and ok
     if queue_body("abc123") != {"videoId": "abc123", "insertPosition": INSERT_AFTER_CURRENT}:
@@ -232,12 +277,15 @@ def sample_search_payload() -> dict[str, Any]:
 
 
 class FakeApi:
-    def __init__(self, token: str = "saved-token") -> None:
+    def __init__(self, token: str = "saved-token", empty: bool = False) -> None:
         self.token = token
         self.calls: list[dict[str, Any]] = []
         self.auth_count = 0
-        self.current_id = "old-song"
+        self.empty = empty
+        self.current_id = "" if empty else "old-song"
         self.next_id = ""
+        self.queue_ids: list[str] = [] if empty else ["old-song"]
+        self.playing = not empty
 
     def __call__(
         self,
@@ -257,6 +305,8 @@ class FakeApi:
         if token != self.token and token != "fresh-token":
             return 401, "Unauthorized"
         if path == "/api/v1/song" and method == "GET":
+            if not self.current_id:
+                return 204, None
             return 200, {
                 "title": "Liggi" if self.current_id == "liggi1" else "Old Song",
                 "artist": "Ritviz" if self.current_id == "liggi1" else "Other",
@@ -267,8 +317,27 @@ class FakeApi:
             }
         if path == "/api/v1/search":
             return 200, sample_search_payload()
+        if path == "/api/v1/queue" and method == "GET":
+            if not self.queue_ids:
+                return 204, None
+            return 200, {}
         if path == "/api/v1/queue" and method == "POST":
-            self.next_id = str((body or {}).get("videoId") or "")
+            video_id = str((body or {}).get("videoId") or "")
+            insert = str((body or {}).get("insertPosition") or "INSERT_AT_END")
+            if insert == INSERT_AFTER_CURRENT and self.queue_ids:
+                self.queue_ids.insert(1, video_id)
+                self.next_id = video_id
+            else:
+                self.queue_ids.append(video_id)
+                if len(self.queue_ids) == 1:
+                    self.next_id = ""
+                else:
+                    self.next_id = video_id
+            return 204, None
+        if path == "/api/v1/queue" and method == "PATCH":
+            index = int((body or {}).get("index") or 0)
+            if 0 <= index < len(self.queue_ids):
+                self.current_id = self.queue_ids[index]
             return 204, None
         if path == "/api/v1/queue/next":
             if not self.next_id:
@@ -284,6 +353,11 @@ class FakeApi:
         if path == "/api/v1/next":
             if self.next_id:
                 self.current_id = self.next_id
+            return 204, None
+        if path == "/api/v1/play":
+            self.playing = True
+            if not self.current_id and self.queue_ids:
+                self.current_id = self.queue_ids[0]
             return 204, None
         return 500, {"error": path}
 
@@ -328,6 +402,7 @@ def check_play_sequence() -> bool:
     needed = [
         ("GET", "/api/v1/song", None),
         ("POST", "/api/v1/search", {"query": "Liggi"}),
+        ("GET", "/api/v1/queue", None),
         ("POST", "/api/v1/queue", {"videoId": "liggi1", "insertPosition": INSERT_AFTER_CURRENT}),
         ("POST", "/api/v1/next", None),
     ]
@@ -390,6 +465,113 @@ def check_new_token_saved() -> bool:
     return pass_("new access token is requested and saved")
 
 
+def _run_play(fake: FakeApi) -> dict[str, Any]:
+    import skills.ytmusic_api as client
+
+    original_save = client.save_access_token
+    original_log = client.log_line
+    client.save_access_token = (  # type: ignore[assignment]
+        lambda token, config=None: {**(config or {}), "ytm_access_token": token}
+    )
+    client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
+    try:
+        return play_typed_song(
+            "Liggi",
+            config={
+                "ytm_api_base": DEFAULT_API_BASE,
+                "ytm_auth_id": DEFAULT_AUTH_ID,
+                "ytm_access_token": fake.token,
+                "log_file": "logs/reaper.log",
+            },
+            http=fake,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+    finally:
+        client.save_access_token = original_save  # type: ignore[assignment]
+        client.log_line = original_log  # type: ignore[assignment]
+
+
+def check_empty_queue_play() -> bool:
+    fake = FakeApi(empty=True)
+    try:
+        result = _run_play(fake)
+    except YtmApiError as error:
+        return fail("empty queue", str(error))
+    paths = [(call["method"], call["url"].split("26538", 1)[-1], call["body"]) for call in fake.calls]
+    needed = [
+        ("GET", "/api/v1/song", None),
+        ("GET", "/api/v1/queue", None),
+        ("POST", "/api/v1/search", {"query": "Liggi"}),
+        ("POST", "/api/v1/queue", {"videoId": "liggi1"}),
+        ("PATCH", "/api/v1/queue", {"index": 0}),
+        ("POST", "/api/v1/play", None),
+    ]
+    ok = True
+    for item in needed:
+        if item not in paths:
+            ok = fail("empty queue", f"missing request {item} in {paths}") and ok
+    if ("POST", "/api/v1/next", None) in paths:
+        ok = fail("empty queue", "fresh start should not skip with next") and ok
+    if not result.get("ok") or not result.get("fresh_start"):
+        ok = fail("empty queue", f"expected a fresh-start play, got {result}") and ok
+    return pass_("empty queue adds the song, sets index 0, then plays") if ok else False
+
+
+def check_hidden_start() -> bool:
+    launched: list[Path] = []
+    polls = {"count": 0}
+
+    def port_open(base: str) -> bool:
+        polls["count"] += 1
+        return polls["count"] > 2
+
+    try:
+        ensure_app_api(
+            DEFAULT_API_BASE,
+            port_open=port_open,
+            process_running=lambda: False,
+            find_apps=lambda: [Path("C:/YouTube Music/YouTube Music.exe")],
+            starter=lambda exe: launched.append(exe),
+            sleeper=lambda seconds: None,
+            wait_seconds=START_WAIT_SECONDS,
+        )
+    except YtmApiError as error:
+        return fail("hidden start", str(error))
+    if launched != [Path("C:/YouTube Music/YouTube Music.exe")]:
+        return fail("hidden start", f"did not start the found exe: {launched}")
+    source = CLIENT_PATH.read_text(encoding="utf-8")
+    if "SW_HIDE" not in source or "wShowWindow = SW_HIDE" not in source:
+        return fail("hidden start", "start must hide the window")
+    if START_WAIT_SECONDS != 30:
+        return fail("hidden start", "API wait must be 30 seconds")
+    if APP_EXE_NAME != "YouTube Music.exe":
+        return fail("hidden start", "must look for YouTube Music.exe")
+    if SW_HIDE != 0:
+        return fail("hidden start", "SW_HIDE must be 0")
+    if "SetForegroundWindow" in source or "ShowWindow(" in source:
+        return fail("hidden start", "must not bring a window to the front")
+    return pass_("starts YouTube Music.exe hidden and waits for the API")
+
+
+def check_start_missing_exe() -> bool:
+    try:
+        ensure_app_api(
+            DEFAULT_API_BASE,
+            port_open=lambda base: False,
+            process_running=lambda: False,
+            find_apps=lambda: [],
+            starter=lambda exe: None,
+            sleeper=lambda seconds: None,
+            wait_seconds=1,
+        )
+    except YtmApiError as error:
+        if "YouTube Music.exe was not found" not in str(error):
+            return fail("missing exe", str(error))
+        return pass_("missing YouTube Music.exe is reported")
+    return fail("missing exe", "expected a failure when the exe is missing")
+
+
 def imported_names(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
@@ -444,6 +626,9 @@ def run_checks() -> int:
         check_request_plan,
         check_play_sequence,
         check_new_token_saved,
+        check_empty_queue_play,
+        check_hidden_start,
+        check_start_missing_exe,
         check_no_automation,
         check_local_secret_files,
     ]
