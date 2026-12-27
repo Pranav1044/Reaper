@@ -81,62 +81,174 @@ class SongNotFoundError(YtmApiError):
     """No search result matched the requested title and artist."""
 
 
-def speak_text(text: str, config: dict[str, Any] | None = None) -> None:
+def volume_body(volume: float) -> dict[str, float]:
+    return {"volume": volume}
+
+
+def duck_enabled(config: dict[str, Any] | None = None) -> bool:
+    settings = config or load_config()
+    return bool(settings.get("duck_volume_while_speaking"))
+
+
+def speak_volume_ratio(config: dict[str, Any] | None = None) -> float:
+    settings = config or load_config()
+    try:
+        ratio = float(settings.get("speak_volume_ratio") or 0.25)
+    except (TypeError, ValueError):
+        ratio = 0.25
+    if ratio <= 0 or ratio >= 1:
+        return 0.25
+    return ratio
+
+
+def read_volume_state(
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+) -> tuple[float, bool] | None:
+    settings = config or load_config()
+    info = api_settings(settings)
+    if not info["token"]:
+        return None
+    sender = http or http_request
+    try:
+        status, payload = sender("GET", f"{info['base']}/api/v1/volume", token=info["token"])
+    except YtmApiError:
+        return None
+    if status != 200 or not isinstance(payload, dict):
+        return None
+    if "state" not in payload or "isMuted" not in payload:
+        return None
+    try:
+        state = float(payload["state"])
+    except (TypeError, ValueError):
+        return None
+    muted = payload["isMuted"]
+    if not isinstance(muted, bool):
+        return None
+    return state, muted
+
+
+def write_volume(
+    volume: float,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+) -> bool:
+    settings = config or load_config()
+    info = api_settings(settings)
+    if not info["token"]:
+        return False
+    sender = http or http_request
+    try:
+        status, _payload = sender(
+            "POST",
+            f"{info['base']}/api/v1/volume",
+            token=info["token"],
+            body=volume_body(volume),
+        )
+    except YtmApiError:
+        return False
+    return status == 204
+
+
+def begin_speech_duck(
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+    api_ready: Callable[[str], bool] | None = None,
+) -> float | None:
+    settings = dict(config or load_config())
+    if not duck_enabled(settings):
+        return None
+    info = api_settings(settings)
+    ready = api_ready or api_responds
+    if http is None and not ready(info["base"]):
+        return None
+    current = read_volume_state(settings, http=http)
+    if current is None:
+        return None
+    state, muted = current
+    if muted or state <= 0:
+        return None
+    lowered = state * speak_volume_ratio(settings)
+    if lowered >= state:
+        return None
+    if not write_volume(lowered, settings, http=http):
+        return None
+    return state
+
+
+def end_speech_duck(
+    original: float | None,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+) -> None:
+    if original is None:
+        return
+    write_volume(original, config, http=http)
+
+
+def _speak_line(
+    text: str,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+    api_ready: Callable[[str], bool] | None = None,
+) -> None:
+    original = begin_speech_duck(config, http=http, api_ready=api_ready)
+    result: dict[str, Any] = {}
+
+    def worker() -> None:
+        try:
+            from core.voice import VoiceReply
+
+            VoiceReply(config).speak(text)
+            result["ok"] = True
+        except Exception as error:
+            result["error"] = error
+
+    try:
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        thread.join(VOICE_FAIL_TIMEOUT)
+        if thread.is_alive():
+            fail_text = "Voice reply timed out."
+            print(f"{now_stamp()} {fail_text}", flush=True)
+            log_line(fail_text, config)
+            return
+        error = result.get("error")
+        if error is not None:
+            fail_text = f"Voice reply failed: {error}"
+            print(f"{now_stamp()} {fail_text}", flush=True)
+            log_line(fail_text, config)
+    finally:
+        end_speech_duck(original, config, http=http)
+
+
+def speak_text(
+    text: str,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+    api_ready: Callable[[str], bool] | None = None,
+) -> None:
     line = " ".join(str(text or "").split())
     if not line:
         return
-    result: dict[str, Any] = {}
-
-    def worker() -> None:
-        try:
-            from core.voice import VoiceReply
-
-            VoiceReply(config).speak(line)
-            result["ok"] = True
-        except Exception as error:
-            result["error"] = error
-
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
-    thread.join(VOICE_FAIL_TIMEOUT)
-    if thread.is_alive():
-        fail_text = "Voice reply timed out."
-        print(f"{now_stamp()} {fail_text}", flush=True)
-        log_line(fail_text, config)
-        return
-    error = result.get("error")
-    if error is not None:
-        fail_text = f"Voice reply failed: {error}"
-        print(f"{now_stamp()} {fail_text}", flush=True)
-        log_line(fail_text, config)
+    _speak_line(line, config, http=http, api_ready=api_ready)
 
 
-def speak_api_failure(message: str, config: dict[str, Any] | None = None) -> None:
+def speak_api_failure(
+    message: str,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+    api_ready: Callable[[str], bool] | None = None,
+) -> None:
     report_failure(message, config)
-    result: dict[str, Any] = {}
-
-    def worker() -> None:
-        try:
-            from core.voice import VoiceReply
-
-            VoiceReply(config).speak(API_FAIL_REPLY)
-            result["ok"] = True
-        except Exception as error:
-            result["error"] = error
-
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
-    thread.join(VOICE_FAIL_TIMEOUT)
-    if thread.is_alive():
-        fail_text = "Voice reply timed out."
-        print(f"{now_stamp()} {fail_text}", flush=True)
-        log_line(fail_text, config)
-        return
-    error = result.get("error")
-    if error is not None:
-        fail_text = f"Voice reply failed: {error}"
-        print(f"{now_stamp()} {fail_text}", flush=True)
-        log_line(fail_text, config)
+    _speak_line(API_FAIL_REPLY, config, http=http, api_ready=api_ready)
 
 
 def api_settings(config: dict[str, Any] | None = None) -> dict[str, str]:
@@ -157,6 +269,25 @@ def search_body(query: str) -> dict[str, str]:
 
 def queue_body(video_id: str) -> dict[str, str]:
     return {"videoId": video_id, "insertPosition": INSERT_AFTER_CURRENT}
+
+
+def volume_request_plan() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "volume_get",
+            "method": "GET",
+            "path": "/api/v1/volume",
+            "auth": True,
+            "body": None,
+        },
+        {
+            "name": "volume_set",
+            "method": "POST",
+            "path": "/api/v1/volume",
+            "auth": True,
+            "body": volume_body(0),
+        },
+    ]
 
 
 def request_plan(auth_id: str = DEFAULT_AUTH_ID, query: str = "", video_id: str = "") -> list[dict[str, Any]]:

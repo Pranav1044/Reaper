@@ -45,5 +45,7 @@
   "log_file": "logs/reaper.log",
   "ytm_api_base": "http://127.0.0.1:26538",
   "ytm_auth_id": "reaper",
-  "ytm_access_token": ""
+  "ytm_access_token": "",
+  "duck_volume_while_speaking": false,
+  "speak_volume_ratio": 0.25
 }

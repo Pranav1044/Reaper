@@ -30,7 +30,10 @@ from skills.ytmusic_api import (
     queue_body,
     request_plan,
     search_body,
+    speak_text,
     track_matches_query,
+    volume_body,
+    volume_request_plan,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -177,6 +180,20 @@ def check_api_definition() -> bool:
     if "videoId" not in next_required:
         ok = fail("queue next", "GET /api/v1/queue/next must require videoId") and ok
 
+    volume_get = schema_for(api, "/api/v1/volume", "get")
+    volume_required = set(json_schema(volume_get, "200").get("required") or [])
+    if volume_required != {"state", "isMuted"}:
+        ok = fail("volume get", "GET /api/v1/volume must require state and isMuted") and ok
+
+    volume_post = schema_for(api, "/api/v1/volume", "post")
+    volume_schema = request_schema(volume_post)
+    if volume_schema.get("required") != ["volume"]:
+        ok = fail("volume post", "POST /api/v1/volume must require volume") and ok
+    if set((volume_schema.get("properties") or {}).keys()) != {"volume"}:
+        ok = fail("volume post", "POST /api/v1/volume must send only volume") and ok
+    if "204" not in (volume_post.get("responses") or {}):
+        ok = fail("volume 204", "POST /api/v1/volume must succeed with 204") and ok
+
     security = ((api.get("components") or {}).get("securitySchemes") or {}).get("bearerAuth") or {}
     if security.get("scheme") != "bearer":
         ok = fail("bearer", "API calls must use HTTP bearer auth") and ok
@@ -255,6 +272,25 @@ def check_request_plan() -> bool:
         ok = fail("search helper", "search_body must send only query") and ok
     if queue_body("abc123") != {"videoId": "abc123", "insertPosition": INSERT_AFTER_CURRENT}:
         ok = fail("queue helper", "queue_body must add after the current song") and ok
+
+    volume_plan = {item["name"]: item for item in volume_request_plan()}
+    volume_get = volume_plan["volume_get"]
+    if volume_get["method"] != "GET" or volume_get["path"] != "/api/v1/volume" or volume_get["body"] is not None:
+        ok = fail("volume get request", f"unexpected volume get: {volume_get}") and ok
+    volume_set = volume_plan["volume_set"]
+    set_schema = request_schema(schema_for(api, "/api/v1/volume", "post"))
+    set_body = volume_set["body"] or {}
+    set_missing = [key for key in (set_schema.get("required") or []) if key not in set_body]
+    set_extra = [key for key in set_body if key not in (set_schema.get("properties") or {})]
+    if (
+        volume_set["method"] != "POST"
+        or volume_set["path"] != "/api/v1/volume"
+        or not volume_set["auth"]
+        or set_missing
+        or set_extra
+        or volume_body(12) != {"volume": 12}
+    ):
+        ok = fail("volume set request", f"missing={set_missing} extra={set_extra} body={set_body}") and ok
     return pass_("script request shapes match the API definition") if ok else False
 
 
@@ -350,6 +386,8 @@ class FakeApi:
         self.queue_ids: list[str] = [] if empty else ["old-song"]
         self.playing = not empty
         self.paused = False
+        self.volume = 80.0
+        self.muted = False
         self.search = search or sample_search_payload()
         self.media_type = media_type
         self.titles = titles or {
@@ -444,6 +482,11 @@ class FakeApi:
             self.paused = True
             return 204, None
         if path == "/api/v1/previous":
+            return 204, None
+        if path == "/api/v1/volume" and method == "GET":
+            return 200, {"state": self.volume, "isMuted": self.muted}
+        if path == "/api/v1/volume" and method == "POST":
+            self.volume = float((body or {}).get("volume"))
             return 204, None
         return 500, {"error": path}
 
@@ -1109,6 +1152,73 @@ def check_incomplete_name() -> bool:
         return fail("incomplete name", str(error))
 
 
+def check_speak_ducks_volume() -> bool:
+    fake = FakeApi()
+    spoken: list[str] = []
+    volumes_while_speaking: list[float] = []
+
+    class FakeVoice:
+        def __init__(self, config=None) -> None:
+            del config
+
+        def speak(self, text: str, voice: str | None = None, style: str | None = None) -> str:
+            del voice, style
+            spoken.append(text)
+            if text == "Kaunsa gaana, sir?":
+                volumes_while_speaking.append(fake.volume)
+            return "fake"
+
+    import core.voice as voice_mod
+    import skills.ytmusic_api as client
+
+    original_voice = voice_mod.VoiceReply
+    original_log = client.log_line
+    voice_mod.VoiceReply = FakeVoice  # type: ignore[misc, assignment]
+    client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
+    config = {
+        "ytm_api_base": DEFAULT_API_BASE,
+        "ytm_auth_id": DEFAULT_AUTH_ID,
+        "ytm_access_token": fake.token,
+        "log_file": "logs/reaper.log",
+        "duck_volume_while_speaking": True,
+        "speak_volume_ratio": 0.25,
+    }
+    try:
+        speak_text("Kaunsa gaana, sir?", config, http=fake, api_ready=lambda base: True)
+        off_fake = FakeApi()
+        speak_text(
+            "Theek hai sir",
+            {**config, "duck_volume_while_speaking": False, "ytm_access_token": off_fake.token},
+            http=off_fake,
+            api_ready=lambda base: True,
+        )
+    finally:
+        voice_mod.VoiceReply = original_voice
+        client.log_line = original_log  # type: ignore[assignment]
+
+    paths = [(call["method"], call["url"].split("26538", 1)[-1], call["body"]) for call in fake.calls]
+    ok = True
+    if spoken[:1] != ["Kaunsa gaana, sir?"]:
+        ok = fail("duck", f"spoke {spoken}") and ok
+    if ("GET", "/api/v1/volume", None) not in paths:
+        ok = fail("duck", f"missing GET /api/v1/volume in {paths}") and ok
+    lowered = [body for method, path, body in paths if method == "POST" and path == "/api/v1/volume"]
+    if len(lowered) != 2 or lowered[0] != {"volume": 20.0} or lowered[1] != {"volume": 80.0}:
+        ok = fail("duck", f"unexpected volume posts: {lowered}") and ok
+    if volumes_while_speaking != [20.0]:
+        ok = fail("duck", f"volume while speaking was {volumes_while_speaking}") and ok
+    if fake.volume != 80.0:
+        ok = fail("duck", f"volume was not restored: {fake.volume}") and ok
+    if any("/api/v1/volume" in call["url"] for call in off_fake.calls):
+        ok = fail("duck", "volume changed while the option was off") and ok
+    if any(call.get("token") == "" for call in fake.calls):
+        ok = fail("duck", "volume calls must send the bearer token") and ok
+    log_text = (ROOT / "logs" / "reaper.log").read_text(encoding="utf-8") if (ROOT / "logs" / "reaper.log").exists() else ""
+    if fake.token in log_text:
+        ok = fail("duck", "token was logged") and ok
+    return pass_("speaking lowers song volume, then restores it") if ok else False
+
+
 def check_ctrl_c_clean() -> bool:
     run_text = RUN_PATH.read_text(encoding="utf-8")
     play_text = SCRIPT_PATH.read_text(encoding="utf-8")
@@ -1131,6 +1241,8 @@ def check_local_secret_files() -> bool:
         ok = fail("example auth id", "config.example.json must use auth id reaper") and ok
     if example.get("ytm_access_token"):
         ok = fail("example token", "config.example.json must not contain an access token") and ok
+    if example.get("duck_volume_while_speaking") is not False:
+        ok = fail("duck option", "duck_volume_while_speaking must default to false") and ok
     settings = api_settings(
         {
             "ytm_api_base": DEFAULT_API_BASE,
@@ -1165,6 +1277,7 @@ def run_checks() -> int:
         check_sleep_command,
         check_title_and_artist_match,
         check_incomplete_name,
+        check_speak_ducks_volume,
         check_ctrl_c_clean,
         check_local_secret_files,
     ]
