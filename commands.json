@@ -138,7 +138,11 @@
     "sleep": "Theek hai sir, so rahi hoon",
     "wake": "Ji sir, main jaag gayi",
     "already_awake": "Main jaag rahi hoon sir",
-    "already_sleeping": "Main so rahi hoon sir"
+    "already_sleeping": "Main so rahi hoon sir",
+    "volume_up": "Awaaz badha di sir",
+    "volume_down": "Awaaz kam kar di sir",
+    "mute": "Awaaz band kar di sir",
+    "unmute": "Awaaz chalu kar di sir"
   },
   "intents": {
     "pause": {
@@ -322,6 +326,67 @@
         "जागो",
         "उठ जाओ",
         "शुरू हो जाओ"
+      ]
+    },
+    "volume_up": {
+      "action": "volume_up",
+      "phrases": [
+        "volume up",
+        "increase volume",
+        "awaaz badhao",
+        "awaaz badha do",
+        "awaaz badha",
+        "sound badhao",
+        "sound badha do",
+        "आवाज़ बढ़ाओ",
+        "आवाज़ बढ़ा दो",
+        "आवाज बढ़ाओ",
+        "आवाज बढ़ा दो"
+      ]
+    },
+    "volume_down": {
+      "action": "volume_down",
+      "phrases": [
+        "volume down",
+        "decrease volume",
+        "awaaz kam karo",
+        "awaaz kam kar do",
+        "awaaz kam",
+        "आवाज़ कम करो",
+        "आवाज़ कम कर दो",
+        "आवाज कम करो",
+        "आवाज कम कर दो"
+      ]
+    },
+    "mute": {
+      "action": "mute",
+      "phrases": [
+        "mute",
+        "awaaz band karo",
+        "awaaz band kar do",
+        "awaaz band",
+        "आवाज़ बंद करो",
+        "आवाज़ बंद कर दो",
+        "आवाज़ बंद",
+        "आवाज बंद करो",
+        "आवाज बंद कर दो",
+        "आवाज बंद"
+      ]
+    },
+    "unmute": {
+      "action": "unmute",
+      "phrases": [
+        "unmute",
+        "un mute",
+        "awaaz chalu karo",
+        "awaaz chalu kar do",
+        "awaaz chalu",
+        "आवाज़ चालू करो",
+        "आवाज़ चालू कर दो",
+        "आवाज़ चालू",
+        "आवाज चालू करो",
+        "आवाज चालू कर दो",
+        "आवाज चालू"
       ]
     },
     "play": {

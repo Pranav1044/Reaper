@@ -32,8 +32,14 @@ from skills.ytmusic_api import (
     search_body,
     speak_text,
     track_matches_query,
+    begin_listen_duck,
+    end_listen_duck,
+    mute_song,
+    unmute_song,
     volume_body,
+    volume_down,
     volume_request_plan,
+    volume_up,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -194,6 +200,12 @@ def check_api_definition() -> bool:
     if "204" not in (volume_post.get("responses") or {}):
         ok = fail("volume 204", "POST /api/v1/volume must succeed with 204") and ok
 
+    mute_post = schema_for(api, "/api/v1/toggle-mute", "post")
+    if "204" not in (mute_post.get("responses") or {}):
+        ok = fail("mute 204", "POST /api/v1/toggle-mute must succeed with 204") and ok
+    if mute_post.get("requestBody"):
+        ok = fail("mute body", "POST /api/v1/toggle-mute must not send a body") and ok
+
     security = ((api.get("components") or {}).get("securitySchemes") or {}).get("bearerAuth") or {}
     if security.get("scheme") != "bearer":
         ok = fail("bearer", "API calls must use HTTP bearer auth") and ok
@@ -291,6 +303,15 @@ def check_request_plan() -> bool:
         or volume_body(12) != {"volume": 12}
     ):
         ok = fail("volume set request", f"missing={set_missing} extra={set_extra} body={set_body}") and ok
+    mute_toggle = volume_plan["toggle_mute"]
+    if (
+        mute_toggle["method"] != "POST"
+        or mute_toggle["path"] != "/api/v1/toggle-mute"
+        or mute_toggle["body"] is not None
+        or not mute_toggle["auth"]
+    ):
+        ok = fail("mute request", f"unexpected mute request: {mute_toggle}") and ok
+    schema_for(api, "/api/v1/toggle-mute", "post")
     return pass_("script request shapes match the API definition") if ok else False
 
 
@@ -487,6 +508,9 @@ class FakeApi:
             return 200, {"state": self.volume, "isMuted": self.muted}
         if path == "/api/v1/volume" and method == "POST":
             self.volume = float((body or {}).get("volume"))
+            return 204, None
+        if path == "/api/v1/toggle-mute" and method == "POST":
+            self.muted = not self.muted
             return 204, None
         return 500, {"error": path}
 
@@ -760,6 +784,8 @@ def check_run_file() -> bool:
         ok = fail("timestamps", "reaper.py log lines must include the current time") and ok
     if 'routed.intent == "sleep"' not in run_text:
         ok = fail("sleep", "reaper.py must sleep on reaper sleep") and ok
+    if "begin_listen_duck" not in run_text or '"mute"' not in run_text:
+        ok = fail("volume", "reaper.py must duck on wake and handle mute") and ok
     if "from reaper import main" not in play_text or "play_typed_song" in play_text:
         ok = fail("play_song.py", "play_song.py must use the reaper.py playback path") and ok
     if "API playback" not in play_text:
@@ -1152,6 +1178,19 @@ def check_incomplete_name() -> bool:
         return fail("incomplete name", str(error))
 
 
+def _volume_config(fake: FakeApi) -> dict[str, Any]:
+    return {
+        "ytm_api_base": DEFAULT_API_BASE,
+        "ytm_auth_id": DEFAULT_AUTH_ID,
+        "ytm_access_token": fake.token,
+        "log_file": "logs/reaper.log",
+    }
+
+
+def _volume_paths(fake: FakeApi) -> list[tuple[str, str, Any]]:
+    return [(call["method"], call["url"].split("26538", 1)[-1], call["body"]) for call in fake.calls]
+
+
 def check_speak_ducks_volume() -> bool:
     fake = FakeApi()
     spoken: list[str] = []
@@ -1175,28 +1214,42 @@ def check_speak_ducks_volume() -> bool:
     original_log = client.log_line
     voice_mod.VoiceReply = FakeVoice  # type: ignore[misc, assignment]
     client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
-    config = {
-        "ytm_api_base": DEFAULT_API_BASE,
-        "ytm_auth_id": DEFAULT_AUTH_ID,
-        "ytm_access_token": fake.token,
-        "log_file": "logs/reaper.log",
-        "duck_volume_while_speaking": True,
-        "speak_volume_ratio": 0.25,
-    }
+    config = _volume_config(fake)
+    session = None
     try:
+        session = begin_listen_duck(config, http=fake, api_ready=lambda base: True)
         speak_text("Kaunsa gaana, sir?", config, http=fake, api_ready=lambda base: True)
-        off_fake = FakeApi()
-        speak_text(
-            "Theek hai sir",
-            {**config, "duck_volume_while_speaking": False, "ytm_access_token": off_fake.token},
-            http=off_fake,
+        already_low = FakeApi()
+        already_low.volume = 12.0
+        low_session = begin_listen_duck(
+            _volume_config(already_low),
+            http=already_low,
             api_ready=lambda base: True,
         )
+        changed = FakeApi()
+        changed_session = begin_listen_duck(
+            _volume_config(changed),
+            http=changed,
+            api_ready=lambda base: True,
+        )
+        changed.volume = 35.0
+        end_listen_duck(changed_session, _volume_config(changed), http=changed)
+        failed = FakeApi()
+        failed_session = begin_listen_duck(
+            _volume_config(failed),
+            http=failed,
+            api_ready=lambda base: True,
+        )
+        try:
+            raise YtmApiError("command failed")
+        except YtmApiError:
+            end_listen_duck(failed_session, _volume_config(failed), http=failed)
     finally:
+        end_listen_duck(session, config, http=fake)
         voice_mod.VoiceReply = original_voice
         client.log_line = original_log  # type: ignore[assignment]
 
-    paths = [(call["method"], call["url"].split("26538", 1)[-1], call["body"]) for call in fake.calls]
+    paths = _volume_paths(fake)
     ok = True
     if spoken[:1] != ["Kaunsa gaana, sir?"]:
         ok = fail("duck", f"spoke {spoken}") and ok
@@ -1209,14 +1262,123 @@ def check_speak_ducks_volume() -> bool:
         ok = fail("duck", f"volume while speaking was {volumes_while_speaking}") and ok
     if fake.volume != 80.0:
         ok = fail("duck", f"volume was not restored: {fake.volume}") and ok
-    if any("/api/v1/volume" in call["url"] for call in off_fake.calls):
-        ok = fail("duck", "volume changed while the option was off") and ok
+    if already_low.volume != 12.0 or low_session != {"original": 12.0, "ducked_to": 12.0}:
+        ok = fail("duck", f"already-low volume changed: {already_low.volume} {low_session}") and ok
+    if changed.volume != 35.0:
+        ok = fail("duck", f"changed volume was overwritten: {changed.volume}") and ok
+    if failed.volume != 80.0:
+        ok = fail("duck", f"volume was not restored after a failed command: {failed.volume}") and ok
     if any(call.get("token") == "" for call in fake.calls):
         ok = fail("duck", "volume calls must send the bearer token") and ok
     log_text = (ROOT / "logs" / "reaper.log").read_text(encoding="utf-8") if (ROOT / "logs" / "reaper.log").exists() else ""
     if fake.token in log_text:
         ok = fail("duck", "token was logged") and ok
-    return pass_("speaking lowers song volume, then restores it") if ok else False
+    run_text = RUN_PATH.read_text(encoding="utf-8")
+    if "begin_listen_duck" not in run_text or "end_listen_duck" not in run_text:
+        ok = fail("duck", "reaper.py must lower song volume when Reaper is heard") and ok
+    if "Heard Reaper." not in run_text:
+        ok = fail("duck", "reaper.py must duck after the wake word") and ok
+    return pass_("wake lowers song volume, then restores it") if ok else False
+
+
+def check_volume_commands() -> bool:
+    from core.intent import load_commands, route_text
+
+    commands = load_commands()
+    ok = True
+    phrases = (
+        ("volume_up", "Reaper volume up"),
+        ("volume_up", "Reaper increase volume"),
+        ("volume_up", "Reaper awaaz badhao"),
+        ("volume_up", "Reaper sound badhao"),
+        ("volume_up", "Reaper आवाज़ बढ़ाओ"),
+        ("volume_up", "Reaper awaz badao"),
+        ("volume_up", "Reaper aavaj bhadao"),
+        ("volume_down", "Reaper volume down"),
+        ("volume_down", "Reaper decrease volume"),
+        ("volume_down", "Reaper awaaz kam karo"),
+        ("volume_down", "Reaper आवाज़ कम करो"),
+        ("mute", "Reaper mute"),
+        ("mute", "Reaper awaaz band karo"),
+        ("mute", "Reaper awaaz band"),
+        ("mute", "Reaper आवाज़ बंद करो"),
+        ("unmute", "Reaper unmute"),
+        ("unmute", "Reaper awaaz chalu karo"),
+        ("unmute", "Reaper आवाज़ चालू करो"),
+        ("stop", "Reaper band ho jao"),
+    )
+    for intent, text in phrases:
+        routed = route_text(text, commands)
+        if routed.intent != intent:
+            ok = fail("volume route", f"{text!r} routed to {routed.intent}") and ok
+        if intent == "mute" and routed.intent == "play":
+            ok = fail("volume route", f"{text!r} was treated as a song name") and ok
+
+    fake = FakeApi()
+    config = _volume_config(fake)
+    kwargs = {
+        "config": config,
+        "http": fake,
+        "ensure_app": lambda base: None,
+        "sleeper": lambda seconds: None,
+    }
+    try:
+        volume_up(**kwargs)
+        if fake.volume != 95.0:
+            ok = fail("volume up", f"volume became {fake.volume}") and ok
+        volume_down(**kwargs)
+        if fake.volume != 80.0:
+            ok = fail("volume down", f"volume became {fake.volume}") and ok
+        fake.volume = 90.0
+        volume_up(**kwargs)
+        if fake.volume != 100.0:
+            ok = fail("volume clamp", f"volume became {fake.volume}") and ok
+        fake.volume = 10.0
+        volume_down(**kwargs)
+        if fake.volume != 0.0:
+            ok = fail("volume clamp", f"volume became {fake.volume}") and ok
+        fake.volume = 80.0
+        mute_song(**kwargs)
+        if not fake.muted:
+            ok = fail("mute", "mute did not mute the song") and ok
+        mute_song(**kwargs)
+        if not fake.muted:
+            ok = fail("mute", "a second mute unmuted the song") and ok
+        unmute_song(**kwargs)
+        if fake.muted:
+            ok = fail("unmute", "unmute did not unmute the song") and ok
+        unmute_song(**kwargs)
+        if fake.muted:
+            ok = fail("unmute", "a second unmute muted the song") and ok
+    except YtmApiError as error:
+        return fail("volume commands", str(error))
+
+    paths = _volume_paths(fake)
+    volume_posts = [body for method, path, body in paths if method == "POST" and path == "/api/v1/volume"]
+    mute_posts = [path for method, path, _body in paths if method == "POST" and path == "/api/v1/toggle-mute"]
+    if {"volume": 95.0} not in volume_posts or {"volume": 80.0} not in volume_posts:
+        ok = fail("volume commands", f"unexpected volume posts: {volume_posts}") and ok
+    if len(mute_posts) != 2:
+        ok = fail("mute", f"toggle-mute calls: {mute_posts}") and ok
+    if any(path not in {"/api/v1/volume", "/api/v1/toggle-mute", "/api/v1/song"} and not path.startswith("/auth/") for _method, path, _body in paths):
+        unexpected = [path for _method, path, _body in paths if path not in {"/api/v1/volume", "/api/v1/toggle-mute"}]
+        # _session may GET /api/v1/song only for token checks; volume helpers must stay on volume and mute.
+        extra = [path for path in unexpected if path != "/api/v1/song"]
+        if extra:
+            ok = fail("volume endpoints", f"volume helpers used {extra}") and ok
+    client_text = CLIENT_PATH.read_text(encoding="utf-8")
+    run_text = RUN_PATH.read_text(encoding="utf-8")
+    if "/api/v1/toggle-mute" not in client_text or "/api/v1/volume" not in client_text:
+        ok = fail("volume endpoints", "volume helpers must use the volume and mute API paths") and ok
+    if "volume_up" not in run_text or "mute_song" not in run_text:
+        ok = fail("volume commands", "reaper.py must run YouTube Music volume commands") and ok
+    banned = ("pycaw", "AudioUtilities", "waveOutSetVolume", "IAudioEndpointVolume")
+    if any(item in client_text or item in run_text for item in banned):
+        ok = fail("volume commands", "volume control must stay on the YouTube Music player") and ok
+    log_text = (ROOT / "logs" / "reaper.log").read_text(encoding="utf-8") if (ROOT / "logs" / "reaper.log").exists() else ""
+    if fake.token in log_text:
+        ok = fail("volume commands", "token was logged") and ok
+    return pass_("YouTube Music volume and mute commands use the desktop API") if ok else False
 
 
 def check_ctrl_c_clean() -> bool:
@@ -1278,6 +1440,7 @@ def run_checks() -> int:
         check_title_and_artist_match,
         check_incomplete_name,
         check_speak_ducks_volume,
+        check_volume_commands,
         check_ctrl_c_clean,
         check_local_secret_files,
     ]

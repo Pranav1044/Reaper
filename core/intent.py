@@ -15,7 +15,30 @@ from core.speech_to_text import LANGUAGES
 DEFAULT_COMMANDS_FILE = "commands.json"
 PUNCTUATION = re.compile(r"[^\w\s\u0900-\u097F]+", re.UNICODE)
 SPACES = re.compile(r"\s+")
-CONTROL_ORDER = ("pause", "resume", "stop", "sleep", "wake", "next", "previous")
+CONTROL_ORDER = (
+    "pause",
+    "resume",
+    "stop",
+    "sleep",
+    "wake",
+    "unmute",
+    "mute",
+    "volume_up",
+    "volume_down",
+    "next",
+    "previous",
+)
+VOLUME_INTENTS = ("unmute", "mute", "volume_up", "volume_down")
+VOLUME_SPELLINGS = {
+    "awaz": "awaaz",
+    "aavaj": "awaaz",
+    "aawaz": "awaaz",
+    "avaz": "awaaz",
+    "awaaj": "awaaz",
+    "badao": "badhao",
+    "bhadao": "badhao",
+    "आवाज": "आवाज़",
+}
 
 
 @dataclass
@@ -59,6 +82,11 @@ def load_commands(config: dict[str, Any] | None = None) -> dict[str, Any]:
 def normalize(text: str) -> str:
     cleaned = PUNCTUATION.sub(" ", text.lower())
     return SPACES.sub(" ", cleaned).strip()
+
+
+def canonicalize_volume_speech(text: str) -> str:
+    words = [VOLUME_SPELLINGS.get(word, word) for word in text.split()]
+    return " ".join(words)
 
 
 def contains_phrase(text: str, phrase: str) -> bool:
@@ -134,8 +162,9 @@ def strip_fillers(text: str, commands: dict[str, Any]) -> str:
 def command_follows(remainder: str, commands: dict[str, Any]) -> bool:
     if not remainder:
         return False
+    spoken = canonicalize_volume_speech(remainder)
     for intent in (*CONTROL_ORDER, "wrong_song", "forget_song", "play"):
-        if first_phrase(remainder, intent_phrases(commands, intent)):
+        if first_phrase(spoken, intent_phrases(commands, intent)):
             return True
         if intent in {"next", "previous"} and has_song_word(remainder, commands):
             if first_phrase(remainder, intent_markers(commands, intent)):
@@ -236,6 +265,8 @@ def make_result(
         reply = reply_text(commands, "sleep")
     elif intent == "wake":
         reply = reply_text(commands, "wake")
+    elif intent in VOLUME_INTENTS:
+        reply = reply_text(commands, intent)
     return RoutedCommand(
         intent=intent,
         action=action,
@@ -256,7 +287,7 @@ def route_text(
     language: str | None = None,
 ) -> RoutedCommand:
     catalog = commands or load_commands()
-    normalized = normalize(transcript)
+    normalized = canonicalize_volume_speech(normalize(transcript))
     remainder, wake_heard = detect_wake_word(normalized, catalog)
     if not wake_heard:
         return make_result(
@@ -271,7 +302,19 @@ def route_text(
             ignored=True,
         )
 
-    for intent in ("pause", "resume", "stop", "sleep", "wake", "wrong_song", "forget_song"):
+    for intent in (
+        "pause",
+        "resume",
+        "stop",
+        "sleep",
+        "wake",
+        "unmute",
+        "mute",
+        "volume_up",
+        "volume_down",
+        "wrong_song",
+        "forget_song",
+    ):
         phrase = first_phrase(remainder, intent_phrases(catalog, intent))
         if phrase:
             if intent in {"sleep", "wake"} and strip_fillers(remainder, catalog) != phrase:

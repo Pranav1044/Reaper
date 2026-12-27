@@ -11,7 +11,10 @@ from core.config import ensure_local_config
 from skills.ytmusic_api import (
     SongNotFoundError,
     YtmApiError,
+    begin_listen_duck,
+    end_listen_duck,
     log_line,
+    mute_song,
     now_stamp,
     pause_song,
     play_typed_song,
@@ -21,6 +24,9 @@ from skills.ytmusic_api import (
     song_not_found_reply,
     speak_api_failure,
     speak_text,
+    unmute_song,
+    volume_down,
+    volume_up,
 )
 
 RUN_FILE = Path(__file__).resolve()
@@ -83,12 +89,20 @@ def _run_control(intent: str, config: dict) -> None:
         "resume": resume_song,
         "next": skip_next,
         "previous": skip_previous,
+        "volume_up": volume_up,
+        "volume_down": volume_down,
+        "mute": mute_song,
+        "unmute": unmute_song,
     }
     replies = {
         "pause": "Rok diya sir",
         "resume": "Wapas chala diya sir",
         "next": "Agla gaana, sir",
         "previous": "Pichla gaana, sir",
+        "volume_up": "Awaaz badha di sir",
+        "volume_down": "Awaaz kam kar di sir",
+        "mute": "Awaaz band kar di sir",
+        "unmute": "Awaaz chalu kar di sir",
     }
     action = actions.get(intent)
     if action is None:
@@ -129,6 +143,7 @@ def listen_for_commands(config: dict) -> int:
     extra_bytes = int(AFTER_WAKE_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH)
     recent = bytearray()
     sleeping = False
+    duck: dict | None = None
     emit("Listening. Say Reaper, then a command. Ctrl+C stops.", config)
     try:
         with MicrophoneStream() as stream:
@@ -150,75 +165,91 @@ def listen_for_commands(config: dict) -> int:
                     capturing_until = 0
                     captured = 0
                     engine.reset()
-                    boosted, _gain, _peak, _boosted = amplify_pcm(pcm)
-                    save_wav(wav_path, boosted)
-                    routed = route_alternatives(transcribe_wav(wav_path), commands)
-                    emit(f"Heard: {routed.transcript or '(nothing)'}", config)
-                    if routed.ignored:
-                        emit("Ignored: wake word was not heard.", config)
-                        continue
-                    if sleeping:
-                        if routed.intent == "wake":
-                            sleeping = False
-                            emit(reply_text(commands, "wake") or "Ji sir, main jaag gayi", config, speak=True)
+                    try:
+                        boosted, _gain, _peak, _boosted = amplify_pcm(pcm)
+                        save_wav(wav_path, boosted)
+                        routed = route_alternatives(transcribe_wav(wav_path), commands)
+                        emit(f"Heard: {routed.transcript or '(nothing)'}", config)
+                        if routed.ignored:
+                            emit("Ignored: wake word was not heard.", config)
+                            continue
+                        if sleeping:
+                            if routed.intent == "wake":
+                                sleeping = False
+                                emit(reply_text(commands, "wake") or "Ji sir, main jaag gayi", config, speak=True)
+                                drain_microphone(stream, engine, recent)
+                                continue
+                            if routed.intent == "sleep":
+                                emit(
+                                    reply_text(commands, "already_sleeping") or "Main so rahi hoon sir",
+                                    config,
+                                    speak=True,
+                                )
+                                drain_microphone(stream, engine, recent)
+                                continue
                             drain_microphone(stream, engine, recent)
                             continue
                         if routed.intent == "sleep":
+                            sleeping = True
+                            emit(routed.reply or reply_text(commands, "sleep"), config, speak=True)
+                            drain_microphone(stream, engine, recent)
+                            continue
+                        if routed.intent == "wake":
                             emit(
-                                reply_text(commands, "already_sleeping") or "Main so rahi hoon sir",
+                                reply_text(commands, "already_awake") or "Main jaag rahi hoon sir",
                                 config,
                                 speak=True,
                             )
                             drain_microphone(stream, engine, recent)
                             continue
-                        drain_microphone(stream, engine, recent)
-                        continue
-                    if routed.intent == "sleep":
-                        sleeping = True
-                        emit(routed.reply or reply_text(commands, "sleep"), config, speak=True)
-                        drain_microphone(stream, engine, recent)
-                        continue
-                    if routed.intent == "wake":
-                        emit(
-                            reply_text(commands, "already_awake") or "Main jaag rahi hoon sir",
-                            config,
-                            speak=True,
-                        )
-                        drain_microphone(stream, engine, recent)
-                        continue
-                    if routed.intent == "stop":
-                        try:
-                            pause_song(config=config)
-                        except YtmApiError as error:
-                            speak_api_failure(str(error), config)
-                        emit("Stopping Reaper.", config, speak=True)
-                        return 0
-                    if routed.intent in {"pause", "resume", "next", "previous"}:
-                        _run_control(str(routed.intent), config)
-                        drain_microphone(stream, engine, recent)
-                        continue
-                    if routed.intent == "play" or routed.needs_song:
-                        queries = play_song_queries(routed, commands)
-                        song = next((item for item in queries if item.strip()), routed.song_query)
-                        if not song:
-                            emit(routed.reply or "Kaunsa gaana, sir?", config, speak=True)
+                        if routed.intent == "stop":
+                            try:
+                                pause_song(config=config)
+                            except YtmApiError as error:
+                                speak_api_failure(str(error), config)
+                            emit("Stopping Reaper.", config, speak=True)
+                            return 0
+                        if routed.intent in {
+                            "pause",
+                            "resume",
+                            "next",
+                            "previous",
+                            "volume_up",
+                            "volume_down",
+                            "mute",
+                            "unmute",
+                        }:
+                            _run_control(str(routed.intent), config)
                             drain_microphone(stream, engine, recent)
                             continue
-                        play_song(song, config)
-                        drain_microphone(stream, engine, recent)
+                        if routed.intent == "play" or routed.needs_song:
+                            queries = play_song_queries(routed, commands)
+                            song = next((item for item in queries if item.strip()), routed.song_query)
+                            if not song:
+                                emit(routed.reply or "Kaunsa gaana, sir?", config, speak=True)
+                                drain_microphone(stream, engine, recent)
+                                continue
+                            play_song(song, config)
+                            drain_microphone(stream, engine, recent)
+                            continue
+                        if routed.reply:
+                            emit(routed.reply, config, speak=True)
+                            drain_microphone(stream, engine, recent)
                         continue
-                    if routed.reply:
-                        emit(routed.reply, config, speak=True)
-                        drain_microphone(stream, engine, recent)
-                    continue
+                    finally:
+                        end_listen_duck(duck, config)
+                        duck = None
                 detected, _heard = engine.accept(chunk)
                 if detected:
                     emit("Heard Reaper.", config)
+                    duck = begin_listen_duck(config)
                     capturing_until = 1
                     captured = 0
     except KeyboardInterrupt:
         emit("Play stopped.", config)
         return 1
+    finally:
+        end_listen_duck(duck, config)
     return 0
 
 
