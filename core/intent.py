@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,7 @@ from core.speech_to_text import LANGUAGES
 DEFAULT_COMMANDS_FILE = "commands.json"
 PUNCTUATION = re.compile(r"[^\w\s\u0900-\u097F]+", re.UNICODE)
 SPACES = re.compile(r"\s+")
-CONTROL_ORDER = ("pause", "resume", "stop", "next", "previous")
+CONTROL_ORDER = ("pause", "resume", "stop", "sleep", "wake", "next", "previous")
 
 
 @dataclass
@@ -232,6 +232,10 @@ def make_result(
         reply = reply_text(commands, "ask_song")
     elif intent == "unsupported":
         reply = reply_text(commands, "unsupported")
+    elif intent == "sleep":
+        reply = reply_text(commands, "sleep")
+    elif intent == "wake":
+        reply = reply_text(commands, "wake")
     return RoutedCommand(
         intent=intent,
         action=action,
@@ -267,9 +271,11 @@ def route_text(
             ignored=True,
         )
 
-    for intent in ("pause", "resume", "stop", "wrong_song", "forget_song"):
+    for intent in ("pause", "resume", "stop", "sleep", "wake", "wrong_song", "forget_song"):
         phrase = first_phrase(remainder, intent_phrases(catalog, intent))
         if phrase:
+            if intent in {"sleep", "wake"} and strip_fillers(remainder, catalog) != phrase:
+                continue
             spec = intent_spec(catalog, intent)
             return make_result(
                 intent=intent,
@@ -425,7 +431,7 @@ def log_route(result: RoutedCommand, config: dict[str, Any] | None = None) -> Pa
     if not path.is_absolute():
         path = PROJECT_ROOT / path
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S%z")
     line = (
         f"{stamp} intent={result.intent or 'none'} "
         f"action={result.action or 'none'} "

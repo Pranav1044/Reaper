@@ -4,17 +4,23 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from core.config import ensure_local_config
 from skills.ytmusic_api import (
+    SongNotFoundError,
     YtmApiError,
+    log_line,
+    now_stamp,
     pause_song,
     play_typed_song,
     resume_song,
     skip_next,
     skip_previous,
+    song_not_found_reply,
     speak_api_failure,
+    speak_text,
 )
 
 RUN_FILE = Path(__file__).resolve()
@@ -22,6 +28,17 @@ LISTEN_SECONDS = 8.0
 AFTER_WAKE_SECONDS = 2.5
 SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2
+
+
+def emit(message: str, config: dict | None = None, speak: bool = False) -> None:
+    line = " ".join(str(message or "").split())
+    if not line:
+        return
+    print(f"{now_stamp()} {line}", flush=True)
+    if config is not None:
+        log_line(line, config)
+    if speak:
+        speak_text(line, config)
 
 
 def print_startup() -> None:
@@ -44,19 +61,19 @@ def song_name_from_args(parts: list[str]) -> str:
 def play_song(song_name: str, config: dict) -> int:
     try:
         result = play_typed_song(song_name, config=config)
+    except SongNotFoundError as error:
+        log_line(str(error), config)
+        emit(song_not_found_reply(config), config, speak=True)
+        return 1
     except YtmApiError as error:
         speak_api_failure(str(error), config)
         return 1
+    title = result["playing_title"] or result["title"]
+    artist = result["playing_artist"] or result["artist"]
     if result.get("paused"):
-        print(
-            f"Paused on {result['playing_title'] or result['title']} "
-            f"by {result['playing_artist'] or result['artist']}."
-        )
+        emit(f"Paused on {title} by {artist}.", config, speak=True)
         return 0
-    print(
-        f"Playing {result['playing_title'] or result['title']} "
-        f"by {result['playing_artist'] or result['artist']}."
-    )
+    emit(f"Playing {title} by {artist}.", config, speak=True)
     return 0
 
 
@@ -67,18 +84,32 @@ def _run_control(intent: str, config: dict) -> None:
         "next": skip_next,
         "previous": skip_previous,
     }
+    replies = {
+        "pause": "Rok diya sir",
+        "resume": "Wapas chala diya sir",
+        "next": "Agla gaana, sir",
+        "previous": "Pichla gaana, sir",
+    }
     action = actions.get(intent)
     if action is None:
         return
     try:
         action(config=config)
-        print(f"{intent.capitalize()} sent through the API.", flush=True)
+        emit(replies.get(intent) or f"{intent.capitalize()} sent through the API.", config, speak=True)
     except YtmApiError as error:
         speak_api_failure(str(error), config)
 
 
+def drain_microphone(stream, engine, recent: bytearray) -> None:
+    deadline = time.time() + 0.4
+    while time.time() < deadline:
+        stream.read()
+    recent.clear()
+    engine.reset()
+
+
 def listen_for_commands(config: dict) -> int:
-    from core.intent import load_commands, play_song_queries, route_alternatives
+    from core.intent import load_commands, play_song_queries, reply_text, route_alternatives
     from core.mic_stream import MicrophoneStream, microphone_count
     from core.speech_to_text import transcribe_wav
     from core.wake_word import WakeWordEngine
@@ -97,7 +128,8 @@ def listen_for_commands(config: dict) -> int:
     keep_bytes = int(LISTEN_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH)
     extra_bytes = int(AFTER_WAKE_SECONDS * SAMPLE_RATE * SAMPLE_WIDTH)
     recent = bytearray()
-    print("Listening. Say Reaper, then a command. Ctrl+C stops.", flush=True)
+    sleeping = False
+    emit("Listening. Say Reaper, then a command. Ctrl+C stops.", config)
     try:
         with MicrophoneStream() as stream:
             capturing_until = 0
@@ -121,38 +153,71 @@ def listen_for_commands(config: dict) -> int:
                     boosted, _gain, _peak, _boosted = amplify_pcm(pcm)
                     save_wav(wav_path, boosted)
                     routed = route_alternatives(transcribe_wav(wav_path), commands)
-                    print(f"Heard: {routed.transcript or '(nothing)'}", flush=True)
+                    emit(f"Heard: {routed.transcript or '(nothing)'}", config)
                     if routed.ignored:
-                        print("Ignored: wake word was not heard.", flush=True)
+                        emit("Ignored: wake word was not heard.", config)
+                        continue
+                    if sleeping:
+                        if routed.intent == "wake":
+                            sleeping = False
+                            emit(reply_text(commands, "wake") or "Ji sir, main jaag gayi", config, speak=True)
+                            drain_microphone(stream, engine, recent)
+                            continue
+                        if routed.intent == "sleep":
+                            emit(
+                                reply_text(commands, "already_sleeping") or "Main so rahi hoon sir",
+                                config,
+                                speak=True,
+                            )
+                            drain_microphone(stream, engine, recent)
+                            continue
+                        drain_microphone(stream, engine, recent)
+                        continue
+                    if routed.intent == "sleep":
+                        sleeping = True
+                        emit(routed.reply or reply_text(commands, "sleep"), config, speak=True)
+                        drain_microphone(stream, engine, recent)
+                        continue
+                    if routed.intent == "wake":
+                        emit(
+                            reply_text(commands, "already_awake") or "Main jaag rahi hoon sir",
+                            config,
+                            speak=True,
+                        )
+                        drain_microphone(stream, engine, recent)
                         continue
                     if routed.intent == "stop":
                         try:
                             pause_song(config=config)
                         except YtmApiError as error:
                             speak_api_failure(str(error), config)
-                        print("Stopping Reaper.", flush=True)
+                        emit("Stopping Reaper.", config, speak=True)
                         return 0
                     if routed.intent in {"pause", "resume", "next", "previous"}:
                         _run_control(str(routed.intent), config)
+                        drain_microphone(stream, engine, recent)
                         continue
                     if routed.intent == "play" or routed.needs_song:
                         queries = play_song_queries(routed, commands)
                         song = next((item for item in queries if item.strip()), routed.song_query)
                         if not song:
-                            print("Kaunsa gaana, sir?", flush=True)
+                            emit(routed.reply or "Kaunsa gaana, sir?", config, speak=True)
+                            drain_microphone(stream, engine, recent)
                             continue
                         play_song(song, config)
+                        drain_microphone(stream, engine, recent)
                         continue
                     if routed.reply:
-                        print(routed.reply, flush=True)
+                        emit(routed.reply, config, speak=True)
+                        drain_microphone(stream, engine, recent)
                     continue
                 detected, _heard = engine.accept(chunk)
                 if detected:
-                    print("Heard Reaper.", flush=True)
+                    emit("Heard Reaper.", config)
                     capturing_until = 1
                     captured = 0
     except KeyboardInterrupt:
-        print("Play stopped.", flush=True)
+        emit("Play stopped.", config)
         return 1
     return 0
 
@@ -168,7 +233,7 @@ def main(print_banner: bool = True) -> int:
             return play_song(song_name, config)
         return listen_for_commands(config)
     except KeyboardInterrupt:
-        print("Play stopped.", flush=True)
+        emit("Play stopped.", config)
         return 1
 
 

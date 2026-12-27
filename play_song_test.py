@@ -17,16 +17,20 @@ from skills.ytmusic_api import (
     INSERT_AFTER_CURRENT,
     START_WAIT_SECONDS,
     SW_HIDE,
+    SongNotFoundError,
     YtmApiError,
     api_settings,
     best_search_track,
     ensure_app_api,
     get_access_token,
     http_request,
+    log_line,
+    now_stamp,
     play_typed_song,
     queue_body,
     request_plan,
     search_body,
+    track_matches_query,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -254,26 +258,27 @@ def check_request_plan() -> bool:
     return pass_("script request shapes match the API definition") if ok else False
 
 
-def sample_search_payload() -> dict[str, Any]:
-    def item(video_id: str, title: str, artist: str) -> dict[str, Any]:
-        return {
-            "musicResponsiveListItemRenderer": {
-                "playlistItemData": {"videoId": video_id},
-                "flexColumns": [
-                    {
-                        "musicResponsiveListItemFlexColumnRenderer": {
-                            "text": {"runs": [{"text": title}]}
-                        }
-                    },
-                    {
-                        "musicResponsiveListItemFlexColumnRenderer": {
-                            "text": {"runs": [{"text": artist}]}
-                        }
-                    },
-                ],
-            }
+def search_item(video_id: str, title: str, artist: str) -> dict[str, Any]:
+    return {
+        "musicResponsiveListItemRenderer": {
+            "playlistItemData": {"videoId": video_id},
+            "flexColumns": [
+                {
+                    "musicResponsiveListItemFlexColumnRenderer": {
+                        "text": {"runs": [{"text": title}]}
+                    }
+                },
+                {
+                    "musicResponsiveListItemFlexColumnRenderer": {
+                        "text": {"runs": [{"text": artist}]}
+                    }
+                },
+            ],
         }
+    }
 
+
+def search_payload(items: list[tuple[str, str, str]]) -> dict[str, Any]:
     return {
         "contents": {
             "tabbedSearchResultsRenderer": {
@@ -286,8 +291,8 @@ def sample_search_payload() -> dict[str, Any]:
                                         {
                                             "musicShelfRenderer": {
                                                 "contents": [
-                                                    item("cover1", "Liggi cover", "Someone"),
-                                                    item("liggi1", "Liggi", "Ritviz"),
+                                                    search_item(video_id, title, artist)
+                                                    for video_id, title, artist in items
                                                 ]
                                             }
                                         }
@@ -302,8 +307,40 @@ def sample_search_payload() -> dict[str, Any]:
     }
 
 
+def sample_search_payload() -> dict[str, Any]:
+    return search_payload(
+        [
+            ("cover1", "Liggi cover", "Someone"),
+            ("liggi1", "Liggi", "Ritviz"),
+        ]
+    )
+
+
+def laptop_search_payload() -> dict[str, Any]:
+    return search_payload(
+        [
+            (
+                "podcast1",
+                '"Hope Is the Thing with Feathers": Rhiannon Giddens on New Album, AI, Ed Sheeran, Macklemore & Trump',
+                "Democracy Now!",
+            ),
+            ("lijiye-long", "Naihar Se Apna Manga Lijiye", "Pawan Singh & Sona Singh"),
+            ("hope-alex", "Hope", "Alex G"),
+            ("hope-ed", "Hope", "Ed Sheeran"),
+            ("liggi1", "Liggi", "Ritviz"),
+        ]
+    )
+
+
 class FakeApi:
-    def __init__(self, token: str = "saved-token", empty: bool = False) -> None:
+    def __init__(
+        self,
+        token: str = "saved-token",
+        empty: bool = False,
+        search: dict[str, Any] | None = None,
+        media_type: str = "AUDIO",
+        titles: dict[str, tuple[str, str]] | None = None,
+    ) -> None:
         self.token = token
         self.calls: list[dict[str, Any]] = []
         self.auth_count = 0
@@ -313,6 +350,18 @@ class FakeApi:
         self.queue_ids: list[str] = [] if empty else ["old-song"]
         self.playing = not empty
         self.paused = False
+        self.search = search or sample_search_payload()
+        self.media_type = media_type
+        self.titles = titles or {
+            "liggi1": ("Liggi", "Ritviz"),
+            "hope-alex": ("Hope", "Alex G"),
+            "hope-ed": ("Hope", "Ed Sheeran"),
+            "podcast1": (
+                '"Hope Is the Thing with Feathers": Rhiannon Giddens on New Album, AI, Ed Sheeran, Macklemore & Trump',
+                "Democracy Now!",
+            ),
+            "lijiye-long": ("Naihar Se Apna Manga Lijiye", "Pawan Singh & Sona Singh"),
+        }
 
     def __call__(
         self,
@@ -334,17 +383,18 @@ class FakeApi:
         if path == "/api/v1/song" and method == "GET":
             if not self.current_id:
                 return 204, None
+            title, artist = self.titles.get(self.current_id, ("Old Song", "Other"))
             return 200, {
-                "title": "Liggi" if self.current_id == "liggi1" else "Old Song",
-                "artist": "Ritviz" if self.current_id == "liggi1" else "Other",
+                "title": title,
+                "artist": artist,
                 "views": 1,
                 "songDuration": 100,
                 "videoId": self.current_id,
-                "mediaType": "AUDIO",
+                "mediaType": self.media_type if self.current_id != "old-song" else "AUDIO",
                 "isPaused": self.paused,
             }
         if path == "/api/v1/search":
-            return 200, sample_search_payload()
+            return 200, self.search
         if path == "/api/v1/queue" and method == "GET":
             if not self.queue_ids:
                 return 204, None
@@ -370,13 +420,14 @@ class FakeApi:
         if path == "/api/v1/queue/next":
             if not self.next_id:
                 return 204, None
+            title, artist = self.titles.get(self.next_id, ("Liggi", "Ritviz"))
             return 200, {
-                "title": "Liggi",
-                "artist": "Ritviz",
+                "title": title,
+                "artist": artist,
                 "views": 1,
                 "songDuration": 100,
                 "videoId": self.next_id,
-                "mediaType": "AUDIO",
+                "mediaType": self.media_type,
             }
         if path == "/api/v1/next":
             if self.next_id:
@@ -660,6 +711,12 @@ def check_run_file() -> bool:
         ok = fail("listen", "spoken pause must use the API pause call") and ok
     if "speak_api_failure" not in run_text:
         ok = fail("run file", "reaper.py must speak and log API failures") and ok
+    if "speak_text" not in run_text or "speak=True" not in run_text:
+        ok = fail("voice replies", "reaper.py must speak replies on the laptop") and ok
+    if "now_stamp" not in run_text:
+        ok = fail("timestamps", "reaper.py log lines must include the current time") and ok
+    if 'routed.intent == "sleep"' not in run_text:
+        ok = fail("sleep", "reaper.py must sleep on reaper sleep") and ok
     if "from reaper import main" not in play_text or "play_typed_song" in play_text:
         ok = fail("play_song.py", "play_song.py must use the reaper.py playback path") and ok
     if "API playback" not in play_text:
@@ -910,6 +967,148 @@ def check_pause_stays_paused() -> bool:
     return pass_("pause stays paused")
 
 
+def _play_query(fake: FakeApi, query: str) -> dict[str, Any]:
+    import skills.ytmusic_api as client
+
+    original_save = client.save_access_token
+    original_log = client.log_line
+    client.save_access_token = (  # type: ignore[assignment]
+        lambda token, config=None: {**(config or {}), "ytm_access_token": token}
+    )
+    client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
+    try:
+        return play_typed_song(
+            query,
+            config={
+                "ytm_api_base": DEFAULT_API_BASE,
+                "ytm_auth_id": DEFAULT_AUTH_ID,
+                "ytm_access_token": fake.token,
+                "log_file": "logs/reaper.log",
+            },
+            http=fake,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+    finally:
+        client.save_access_token = original_save  # type: ignore[assignment]
+        client.log_line = original_log  # type: ignore[assignment]
+
+
+def check_log_timestamps() -> bool:
+    stamp = now_stamp()
+    if len(stamp) < 19 or stamp[4] != "-" or stamp[10] != " ":
+        return fail("timestamps", f"unexpected stamp {stamp!r}")
+    path = ROOT / "logs" / "reaper-stamp-test.log"
+    if path.exists():
+        path.unlink()
+    log_line("stamp check", {"log_file": str(path)})
+    text = path.read_text(encoding="utf-8")
+    path.unlink(missing_ok=True)
+    if not text.startswith(stamp[:16]):
+        return fail("timestamps", f"log line has no current time: {text!r}")
+    run_text = RUN_PATH.read_text(encoding="utf-8")
+    if "now_stamp()" not in run_text:
+        return fail("timestamps", "console lines must include the current time")
+    return pass_("log lines include the current time")
+
+
+def check_voice_replies() -> bool:
+    run_text = RUN_PATH.read_text(encoding="utf-8")
+    if "speak_text" not in run_text:
+        return fail("voice replies", "spoken replies must call speak_text")
+    spoken: list[str] = []
+    import skills.ytmusic_api as client
+
+    original = client.speak_text
+
+    def fake_speak(text: str, config=None) -> None:
+        del config
+        spoken.append(text)
+
+    import reaper as run_mod
+
+    original_run = run_mod.speak_text
+    run_mod.speak_text = fake_speak  # type: ignore[assignment]
+    try:
+        run_mod.emit("Kaunsa gaana, sir?", {"log_file": "logs/reaper.log"}, speak=True)
+    finally:
+        run_mod.speak_text = original_run  # type: ignore[assignment]
+        client.speak_text = original  # type: ignore[assignment]
+    if spoken != ["Kaunsa gaana, sir?"]:
+        return fail("voice replies", f"spoke {spoken}")
+    return pass_("spoken replies are sent to the laptop voice")
+
+
+def check_sleep_command() -> bool:
+    from core.intent import load_commands, route_text
+
+    routed = route_text("reaper sleep", load_commands())
+    if routed.intent != "sleep":
+        return fail("sleep", f"reaper sleep routed to {routed.intent}")
+    if not routed.reply:
+        return fail("sleep", "sleep must have a spoken reply")
+    run_text = RUN_PATH.read_text(encoding="utf-8")
+    if "sleeping = True" not in run_text or 'routed.intent == "wake"' not in run_text:
+        return fail("sleep", "listen loop must enter sleep and wait for wake")
+    return pass_("reaper sleep sleeps")
+
+
+def check_title_and_artist_match() -> bool:
+    payload = laptop_search_payload()
+    try:
+        chosen = best_search_track("hope by Ed Sheeran", payload)
+    except SongNotFoundError as error:
+        return fail("artist match", str(error))
+    if chosen.id != "hope-ed":
+        return fail("artist match", f"hope by Ed Sheeran chose {chosen.id} {chosen.name}")
+    if track_matches_query(
+        "hope by Ed Sheeran",
+        best_search_track("hope", payload),
+    ):
+        alex = best_search_track("hope", payload)
+        if alex.id == "podcast1":
+            return fail("podcast", "hope matched a podcast")
+    podcast_only = search_payload(
+        [
+            (
+                "podcast1",
+                '"Hope Is the Thing with Feathers": Rhiannon Giddens on New Album, AI, Ed Sheeran, Macklemore & Trump',
+                "Democracy Now!",
+            )
+        ]
+    )
+    try:
+        chosen = best_search_track("hope by Ed Sheeran", podcast_only)
+        return fail("podcast", f"played podcast {chosen.name}")
+    except SongNotFoundError:
+        pass
+    fake = FakeApi(search=payload)
+    try:
+        result = _play_query(fake, "hope by Ed Sheeran")
+    except YtmApiError as error:
+        return fail("artist match", str(error))
+    if result.get("video_id") != "hope-ed":
+        return fail("artist match", f"played {result}")
+    return pass_("hope by Ed Sheeran matches title and artist")
+
+
+def check_incomplete_name() -> bool:
+    payload = laptop_search_payload()
+    try:
+        chosen = best_search_track("Lijiye", payload)
+        return fail("incomplete name", f"Lijiye played {chosen.name}")
+    except SongNotFoundError:
+        pass
+    fake = FakeApi(search=payload)
+    try:
+        _play_query(fake, "Lijiye")
+        return fail("incomplete name", "Lijiye started playback")
+    except SongNotFoundError:
+        return pass_("incomplete names do not play a longer different title")
+    except YtmApiError as error:
+        return fail("incomplete name", str(error))
+
+
 def check_ctrl_c_clean() -> bool:
     run_text = RUN_PATH.read_text(encoding="utf-8")
     play_text = SCRIPT_PATH.read_text(encoding="utf-8")
@@ -961,6 +1160,11 @@ def run_checks() -> int:
         check_token_reuse_and_401,
         check_refused_search_does_not_launch,
         check_pause_stays_paused,
+        check_log_timestamps,
+        check_voice_replies,
+        check_sleep_command,
+        check_title_and_artist_match,
+        check_incomplete_name,
         check_ctrl_c_clean,
         check_local_secret_files,
     ]

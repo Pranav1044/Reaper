@@ -418,6 +418,16 @@
     "reply": "Sorry sir, yeh abhi nahi aata"
   },
   {
+    "text": "reaper sleep",
+    "intent": "sleep",
+    "reply": "Theek hai sir, so rahi hoon"
+  },
+  {
+    "text": "reaper jaag jao",
+    "intent": "wake",
+    "reply": "Ji sir, main jaag gayi"
+  },
+  {
     "text": "reaper band ho jao",
     "intent": "stop"
   },

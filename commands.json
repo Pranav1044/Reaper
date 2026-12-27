@@ -134,7 +134,11 @@
     "previous": "Pichla gaana, sir",
     "control_failed": "Sorry sir, yeh control nahi chal paya",
     "choice_cancelled": "Theek hai sir",
-    "choice_timeout": "Theek hai sir"
+    "choice_timeout": "Theek hai sir",
+    "sleep": "Theek hai sir, so rahi hoon",
+    "wake": "Ji sir, main jaag gayi",
+    "already_awake": "Main jaag rahi hoon sir",
+    "already_sleeping": "Main so rahi hoon sir"
   },
   "intents": {
     "pause": {
@@ -291,6 +295,33 @@
         "भूल जाओ",
         "यह गाना भूल जाओ",
         "ये गाना भूल जाओ"
+      ]
+    },
+    "sleep": {
+      "action": "sleep",
+      "phrases": [
+        "sleep",
+        "go to sleep",
+        "so jao",
+        "so ja",
+        "so jaao",
+        "सो जाओ",
+        "सो जा"
+      ]
+    },
+    "wake": {
+      "action": "wake",
+      "phrases": [
+        "wake up",
+        "jaag jao",
+        "jaago",
+        "uth jao",
+        "uth ja",
+        "shuru ho jao",
+        "जाग जाओ",
+        "जागो",
+        "उठ जाओ",
+        "शुरू हो जाओ"
       ]
     },
     "play": {

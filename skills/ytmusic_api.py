@@ -10,7 +10,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -19,7 +20,8 @@ if os.name == "nt":
     import winreg
 
 from core.config import PROJECT_ROOT, ensure_local_config, load_config, save_config
-from core.song_match import Track, score_track, split_song_artist
+from core.intent import load_commands, normalize, reply_text
+from core.song_match import Track, best_name_score, name_variants, score_track, split_song_artist
 from skills.ytmusic import _walk_tracks
 
 DEFAULT_API_BASE = "http://127.0.0.1:26538"
@@ -45,6 +47,10 @@ class YtmApiError(RuntimeError):
     """A YouTube Music desktop API problem that can be printed and logged."""
 
 
+def now_stamp() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S%z")
+
+
 def log_line(message: str, config: dict[str, Any] | None = None) -> Path:
     settings = config or load_config()
     log_name = str(settings.get("log_file") or "logs/reaper.log")
@@ -52,19 +58,57 @@ def log_line(message: str, config: dict[str, Any] | None = None) -> Path:
     if not path.is_absolute():
         path = PROJECT_ROOT / path
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now_stamp()
     with path.open("a", encoding="utf-8") as handle:
         handle.write(f"{stamp} ytm-api {message}\n")
     return path
 
 
 def report_failure(message: str, config: dict[str, Any] | None = None) -> None:
-    print(message, flush=True)
+    print(f"{now_stamp()} {message}", flush=True)
     log_line(message, config)
 
 
 API_FAIL_REPLY = "Sir, YouTube Music API se gaana nahi chal paya"
+SONG_NOT_FOUND_REPLY = "Sorry sir, yeh gaana nahi mila"
 VOICE_FAIL_TIMEOUT = 20
+CLOSE_TITLE_SCORE = 0.84
+CLOSE_ARTIST_SCORE = 0.70
+PODCAST_MEDIA_TYPE = "PODCAST_EPISODE"
+
+
+class SongNotFoundError(YtmApiError):
+    """No search result matched the requested title and artist."""
+
+
+def speak_text(text: str, config: dict[str, Any] | None = None) -> None:
+    line = " ".join(str(text or "").split())
+    if not line:
+        return
+    result: dict[str, Any] = {}
+
+    def worker() -> None:
+        try:
+            from core.voice import VoiceReply
+
+            VoiceReply(config).speak(line)
+            result["ok"] = True
+        except Exception as error:
+            result["error"] = error
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(VOICE_FAIL_TIMEOUT)
+    if thread.is_alive():
+        fail_text = "Voice reply timed out."
+        print(f"{now_stamp()} {fail_text}", flush=True)
+        log_line(fail_text, config)
+        return
+    error = result.get("error")
+    if error is not None:
+        fail_text = f"Voice reply failed: {error}"
+        print(f"{now_stamp()} {fail_text}", flush=True)
+        log_line(fail_text, config)
 
 
 def speak_api_failure(message: str, config: dict[str, Any] | None = None) -> None:
@@ -85,13 +129,13 @@ def speak_api_failure(message: str, config: dict[str, Any] | None = None) -> Non
     thread.join(VOICE_FAIL_TIMEOUT)
     if thread.is_alive():
         fail_text = "Voice reply timed out."
-        print(fail_text, flush=True)
+        print(f"{now_stamp()} {fail_text}", flush=True)
         log_line(fail_text, config)
         return
     error = result.get("error")
     if error is not None:
         fail_text = f"Voice reply failed: {error}"
-        print(fail_text, flush=True)
+        print(f"{now_stamp()} {fail_text}", flush=True)
         log_line(fail_text, config)
 
 
@@ -688,13 +732,52 @@ def tracks_from_search(payload: Any) -> list[Track]:
     return unique
 
 
+def close_title(heard: str, title: str) -> bool:
+    target = normalize(heard)
+    if not target:
+        return False
+    for variant in name_variants(title):
+        if target == variant:
+            return True
+        if SequenceMatcher(None, target, variant).ratio() >= CLOSE_TITLE_SCORE:
+            return True
+    return False
+
+
+def close_artist(heard: str, artists: list[str]) -> bool:
+    target = normalize(heard)
+    if not target:
+        return True
+    return any(best_name_score(target, artist) >= CLOSE_ARTIST_SCORE for artist in artists if artist)
+
+
+def track_matches_query(query: str, track: Track) -> bool:
+    guess = split_song_artist(query)
+    if not close_title(guess.song, track.name):
+        return False
+    if guess.artist and not close_artist(guess.artist, track.artists):
+        return False
+    return True
+
+
+def song_not_found_reply(config: dict[str, Any] | None = None) -> str:
+    try:
+        text = reply_text(load_commands(config), "not_found")
+    except Exception:
+        text = ""
+    return text or SONG_NOT_FOUND_REPLY
+
+
 def best_search_track(query: str, payload: Any) -> Track:
     tracks = tracks_from_search(payload)
     if not tracks:
-        raise YtmApiError(f"No song result with a videoId was found for {query!r}.")
+        raise SongNotFoundError(f"No song result with a videoId was found for {query!r}.")
+    matched = [track for track in tracks if track_matches_query(query, track)]
+    if not matched:
+        raise SongNotFoundError(f"No song matched the title and artist in {query!r}.")
     guess = split_song_artist(query)
     ranked = sorted(
-        (score_track(guess, track) for track in tracks),
+        (score_track(guess, track) for track in matched),
         key=lambda item: item.score,
         reverse=True,
     )
@@ -1090,6 +1173,17 @@ def _play_track(
             break
         pause(0.4)
     user_paused = _song_paused(song_payload)
+    media_type = ""
+    if isinstance(song_payload, dict):
+        media_type = str(song_payload.get("mediaType") or "")
+    if media_type == PODCAST_MEDIA_TYPE:
+        try:
+            call("POST", "/api/v1/pause", None, {204})
+        except YtmApiError:
+            pass
+        raise SongNotFoundError(
+            f"Search played a podcast episode for {query!r}, so it was stopped."
+        )
 
     result = {
         "query": query,
