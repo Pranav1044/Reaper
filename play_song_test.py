@@ -148,6 +148,10 @@ def check_api_definition() -> bool:
     if "204" not in (play.get("responses") or {}):
         ok = fail("play 204", "POST /api/v1/play must succeed with 204") and ok
 
+    pause = schema_for(api, "/api/v1/pause", "post")
+    if "204" not in (pause.get("responses") or {}):
+        ok = fail("pause 204", "POST /api/v1/pause must succeed with 204") and ok
+
     queue_get = schema_for(api, "/api/v1/queue", "get")
     if "200" not in (queue_get.get("responses") or {}) or "204" not in (queue_get.get("responses") or {}):
         ok = fail("queue get", "GET /api/v1/queue must document 200 and 204") and ok
@@ -308,6 +312,7 @@ class FakeApi:
         self.next_id = ""
         self.queue_ids: list[str] = [] if empty else ["old-song"]
         self.playing = not empty
+        self.paused = False
 
     def __call__(
         self,
@@ -336,6 +341,7 @@ class FakeApi:
                 "songDuration": 100,
                 "videoId": self.current_id,
                 "mediaType": "AUDIO",
+                "isPaused": self.paused,
             }
         if path == "/api/v1/search":
             return 200, sample_search_payload()
@@ -378,8 +384,15 @@ class FakeApi:
             return 204, None
         if path == "/api/v1/play":
             self.playing = True
+            self.paused = False
             if not self.current_id and self.queue_ids:
                 self.current_id = self.queue_ids[0]
+            return 204, None
+        if path == "/api/v1/pause":
+            self.playing = False
+            self.paused = True
+            return 204, None
+        if path == "/api/v1/previous":
             return 204, None
         return 500, {"error": path}
 
@@ -577,6 +590,10 @@ def check_hidden_start() -> bool:
         return fail("hidden start", "must not bring a window to the front")
     if "hide_youtube_music_windows" not in source:
         return fail("hidden start", "must hide YouTube Music windows after start")
+    if "SW_SHOWMINNOACTIVE" not in source or "WS_EX_TOOLWINDOW" not in source:
+        return fail("tray", "must leave the tray icon and minimize only the main window")
+    if "ShowWindow(hwnd, SW_HIDE)" in source:
+        return fail("tray", "must not hide every YouTube Music window")
     return pass_("starts YouTube Music.exe hidden and waits for the API")
 
 
@@ -637,6 +654,10 @@ def check_run_file() -> bool:
         ok = fail("startup", "reaper.py must print the file path and API playback") and ok
     if "play_typed_song" not in run_text:
         ok = fail("run file", "reaper.py must use play_typed_song") and ok
+    if "listen_for_commands" not in run_text or "WakeWordEngine" not in run_text:
+        ok = fail("listen", "python reaper.py with no song must listen for Reaper") and ok
+    if "pause_song" not in run_text:
+        ok = fail("listen", "spoken pause must use the API pause call") and ok
     if "speak_api_failure" not in run_text:
         ok = fail("run file", "reaper.py must speak and log API failures") and ok
     if "from reaper import main" not in play_text or "play_typed_song" in play_text:
@@ -842,6 +863,53 @@ def check_refused_search_does_not_launch() -> bool:
     return pass_("refused search waits for the API and does not launch")
 
 
+def check_pause_stays_paused() -> bool:
+    fake = FakeApi(empty=True)
+    try:
+        _run_play(fake)
+    except YtmApiError as error:
+        return fail("pause", str(error))
+    from skills.ytmusic_api import pause_song
+
+    import skills.ytmusic_api as client
+
+    original_log = client.log_line
+    client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
+    try:
+        pause_song(
+            config={
+                "ytm_api_base": DEFAULT_API_BASE,
+                "ytm_auth_id": DEFAULT_AUTH_ID,
+                "ytm_access_token": fake.token,
+                "log_file": "logs/reaper.log",
+            },
+            http=fake,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+    except YtmApiError as error:
+        return fail("pause", str(error))
+    finally:
+        client.log_line = original_log  # type: ignore[assignment]
+    paths = [(call["method"], call["url"].split("26538", 1)[-1]) for call in fake.calls]
+    if ("POST", "/api/v1/pause") not in paths:
+        return fail("pause", "pause must call POST /api/v1/pause")
+    play_after_pause = False
+    seen_pause = False
+    for method, path in paths:
+        if method == "POST" and path == "/api/v1/pause":
+            seen_pause = True
+            continue
+        if seen_pause and method == "POST" and path == "/api/v1/play":
+            play_after_pause = True
+    if play_after_pause or fake.playing:
+        return fail("pause", "play was sent after pause")
+    source = CLIENT_PATH.read_text(encoding="utf-8")
+    if "isPaused" not in source:
+        return fail("pause", "play must not resume a paused song")
+    return pass_("pause stays paused")
+
+
 def check_ctrl_c_clean() -> bool:
     run_text = RUN_PATH.read_text(encoding="utf-8")
     play_text = SCRIPT_PATH.read_text(encoding="utf-8")
@@ -892,6 +960,7 @@ def run_checks() -> int:
         check_no_launch_when_running,
         check_token_reuse_and_401,
         check_refused_search_does_not_launch,
+        check_pause_stays_paused,
         check_ctrl_c_clean,
         check_local_secret_files,
     ]

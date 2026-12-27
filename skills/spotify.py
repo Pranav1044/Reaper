@@ -375,21 +375,34 @@ class SpotifyClient:
         return ""
 
     def control(self, action: str) -> dict[str, Any]:
-        player_press = None
-        player_status = None
         if self.ytmusic is not None:
-            from skills.ytmusic_controls import player_status as read_player_status
-            from skills.ytmusic_controls import press_player
+            from skills.ytmusic_api import (
+                YtmApiError,
+                pause_song,
+                resume_song,
+                skip_next,
+                skip_previous,
+                speak_api_failure,
+            )
 
-            player_press = press_player
-            player_status = read_player_status
-        result = apply_control(
-            action,
-            player_press=player_press,
-            player_status=player_status,
-        )
-        if action in {"resume", "next", "previous"} and result.get("ok") and self.ytmusic is not None:
-            from skills.ad_watch import start_watching
+            actions = {
+                "pause": pause_song,
+                "resume": resume_song,
+                "next": skip_next,
+                "previous": skip_previous,
+            }
+            runner = actions.get(action)
+            if runner is None:
+                return {"ok": False, "plan": action, "how": "ytmusic-api"}
+            try:
+                runner(config=self.config)
+            except YtmApiError as error:
+                speak_api_failure(str(error), self.config)
+                return {"ok": False, "plan": action, "how": "ytmusic-api", "error": str(error)}
+            if action in {"resume", "next", "previous"}:
+                from skills.ad_watch import start_watching
 
-            start_watching(self.config)
+                start_watching(self.config)
+            return {"ok": True, "plan": action, "how": "ytmusic-api"}
+        result = apply_control(action)
         return result

@@ -32,6 +32,9 @@ QUEUE_WAIT_SECONDS = 8
 API_RETRY_COUNT = 2
 API_RETRY_PAUSE = 0.5
 SW_HIDE = 0
+SW_SHOWMINNOACTIVE = 7
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
 APP_EXE_NAME = "YouTube Music.exe"
 APP_PROCESS_NAMES = (APP_EXE_NAME,)
 CREATE_NO_WINDOW = 0x08000000
@@ -347,13 +350,29 @@ def youtube_music_window_handles() -> list[int]:
     return found
 
 
+def _is_main_app_window(hwnd: int) -> bool:
+    if os.name != "nt":
+        return False
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    if not user32.IsWindowVisible(hwnd):
+        return False
+    style = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
+    if style & WS_EX_TOOLWINDOW:
+        return False
+    return True
+
+
 def hide_youtube_music_windows() -> None:
+    """Keep the tray icon. Minimize only the visible main window, without activating it."""
     if os.name != "nt":
         return
     import ctypes
 
     for hwnd in youtube_music_window_handles():
-        ctypes.windll.user32.ShowWindow(hwnd, SW_HIDE)
+        if _is_main_app_window(hwnd):
+            ctypes.windll.user32.ShowWindow(hwnd, SW_SHOWMINNOACTIVE)
 
 
 def app_process_running() -> bool:
@@ -766,6 +785,10 @@ def _song_fields(payload: Any) -> tuple[str, str, str]:
     )
 
 
+def _song_paused(payload: Any) -> bool:
+    return isinstance(payload, dict) and bool(payload.get("isPaused"))
+
+
 def _session(
     config: dict[str, Any] | None = None,
     *,
@@ -936,6 +959,74 @@ def play_typed_song(
     return result
 
 
+def pause_song(
+    *,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> None:
+    _settings, call, _pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    call("POST", "/api/v1/pause", None, {204})
+    hide_youtube_music_windows()
+
+
+def resume_song(
+    *,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> None:
+    _settings, call, _pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    call("POST", "/api/v1/play", None, {204})
+    hide_youtube_music_windows()
+
+
+def skip_next(
+    *,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> None:
+    _settings, call, _pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    call("POST", "/api/v1/next", None, {204})
+    hide_youtube_music_windows()
+
+
+def skip_previous(
+    *,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> None:
+    _settings, call, _pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    call("POST", "/api/v1/previous", None, {204})
+    hide_youtube_music_windows()
+
+
 def _play_track(
     track: Track,
     *,
@@ -950,7 +1041,8 @@ def _play_track(
         queue_payload = call("GET", "/api/v1/queue", None, {200, 204})
         queue_status = 200 if queue_payload is not None else 204
     except YtmApiError:
-        queue_status = 204
+        # A failed queue read is not an empty player. Do not POST play over a pause.
+        queue_status = 204 if song_status == 204 else 200
 
     nothing_playing = song_status == 204 or queue_status == 204
     queued = False
@@ -968,7 +1060,9 @@ def _play_track(
                 break
             pause(0.4)
         call("PATCH", "/api/v1/queue", {"index": 0}, {204})
-        call("POST", "/api/v1/play", None, {204})
+        current = call("GET", "/api/v1/song", None, {200, 204})
+        if not _song_paused(current):
+            call("POST", "/api/v1/play", None, {204})
     else:
         call("POST", "/api/v1/queue", queue_body(track.id), {204})
         deadline = time.time() + QUEUE_WAIT_SECONDS
@@ -988,12 +1082,14 @@ def _play_track(
     playing_id = ""
     playing_title = ""
     playing_artist = ""
+    song_payload: Any = None
     while time.time() < deadline:
         song_payload = call("GET", "/api/v1/song", None, {200, 204})
         playing_id, playing_title, playing_artist = _song_fields(song_payload)
         if playing_id == track.id:
             break
         pause(0.4)
+    user_paused = _song_paused(song_payload)
 
     result = {
         "query": query,
@@ -1005,8 +1101,11 @@ def _play_track(
         "playing_id": playing_id,
         "playing_title": playing_title,
         "playing_artist": playing_artist,
+        "paused": user_paused,
         "ok": playing_id == track.id,
     }
+    if user_paused and playing_id == track.id:
+        result["ok"] = True
     if not result["ok"]:
         raise YtmApiError(
             "The song was searched and queued, but the player did not switch to "
