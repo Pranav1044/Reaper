@@ -118,7 +118,7 @@ def print_choice(song: str, artist: str, result: dict[str, Any]) -> None:
         print(f"Reply: {result.get('reply')}")
     print(f"Chosen song: {result.get('title')}")
     print(f"Artist: {result.get('artist')}")
-    print(f"Watch URL: {result.get('url')}")
+    print(f"Video ID: {result.get('video_id') or result.get('url')}")
 
 
 def run_checks() -> int:
@@ -256,7 +256,7 @@ def connect_client() -> SpotifyClient:
         print("music_service is spotify. Spotify stays unused until you ask to switch.")
         client.connect()
     else:
-        print("music_service is ytmusic. Play opens a YouTube Music watch URL in the default browser.")
+        print("music_service is ytmusic. Play uses the YouTube Music desktop API.")
         print("No Spotify or Google password is requested or stored.")
         if auto_skip_enabled(settings):
             print("auto_skip_ads is on. Reaper will press YouTube's Skip button when it appears.")
@@ -297,7 +297,7 @@ def play_song(client: SpotifyClient, query: str, open_browser: bool, queries: li
             speak_or_print(str(result.get("reply")))
         return 0
     if result.get("opened"):
-        print("Opened the YouTube Music watch URL in the default browser.")
+        print("Played through the YouTube Music desktop API.")
     return 0
 
 
@@ -544,7 +544,7 @@ def test_text(text: str, play: bool) -> int:
         if decision.track is not None:
             print(f"Chosen song: {decision.track.name}")
             print(f"Artist: {decision.track.artist_label}")
-            print(f"Watch URL: {decision.track.uri}")
+            print(f"Video ID: {decision.track.id}")
         return 0
     return play_song(connect_client(), query, open_browser=True, queries=queries)
 
@@ -649,7 +649,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Log the media session and YouTube Music page elements until Ctrl+C.",
     )
-    parser.add_argument("--no-open", action="store_true", help="With --experiment, do not open the browser.")
+    parser.add_argument("--no-open", action="store_true", help="Kept for older commands. Play still uses the desktop API.")
     parser.add_argument("--text", help="Route one typed phrase. Add --play to open YouTube Music.")
     parser.add_argument("--play", action="store_true", help="With --text, play the song or send a media key.")
     parser.add_argument(

@@ -296,8 +296,8 @@ def run_checks() -> int:
     choice = SongDecision(
         action="ask_choice",
         options=[
-            Track(id="1", uri="https://music.youtube.com/watch?v=one", name="Mudda", artists=["Singer A"]),
-            Track(id="2", uri="https://music.youtube.com/watch?v=two", name="Munda", artists=["Singer B"]),
+            Track(id="1", uri="one", name="Mudda", artists=["Singer A"]),
+            Track(id="2", uri="two", name="Munda", artists=["Singer B"]),
         ],
         reply="Kaunsa, sir?",
     )
@@ -332,13 +332,13 @@ def run_checks() -> int:
         options=[
             Track(
                 id="hope-xxxtentacion",
-                uri="https://music.youtube.com/watch?v=hope-xxxtentacion",
+                uri="hope-xxxtentacion",
                 name="Hope",
                 artists=["XXXTENTACION"],
             ),
             Track(
                 id="hope-kalam",
-                uri="https://music.youtube.com/watch?v=hope-kalam",
+                uri="hope-kalam",
                 name="Hope",
                 artists=["KALAM INK", "CJ CHIRAG"],
             ),
@@ -382,7 +382,7 @@ def run_checks() -> int:
         remember_song(
             "Hope (I-Popstar: Vol. 1)",
             "Maan Panu",
-            "https://music.youtube.com/watch?v=maan",
+            "maan",
             "maan",
             path,
             heard="hope by pahla",
@@ -500,8 +500,8 @@ def run_checks() -> int:
     class MemoryCatalog:
         def search_tracks(self, query: str) -> list[Track]:
             return [
-                Track(id="hope1", uri="https://music.youtube.com/watch?v=hope1", name="Hope", artists=["Xxtristanxo"]),
-                Track(id="hope2", uri="https://music.youtube.com/watch?v=hope2", name="Hope", artists=["Other Singer"]),
+                Track(id="hope1", uri="hope1", name="Hope", artists=["Xxtristanxo"]),
+                Track(id="hope2", uri="hope2", name="Hope", artists=["Other Singer"]),
             ]
 
         def liked_track_ids(self) -> set[str]:
@@ -521,7 +521,7 @@ def run_checks() -> int:
     memory["songs"]["hope"] = {
         "song": "Hope",
         "artist": "Xxtristanxo",
-        "url": "https://music.youtube.com/watch?v=hope1",
+        "url": "hope1",
         "video_id": "hope1",
     }
     second = choose_song(["hope"], catalog, commands, memory=memory)
@@ -549,13 +549,13 @@ def run_checks() -> int:
         "love story": {
             "song": "Love Story",
             "artist": "Taylor Swift",
-            "url": "https://music.youtube.com/watch?v=love1",
+            "url": "love1",
             "video_id": "love1",
         },
         "love me": {
             "song": "Love Me",
             "artist": "Justin Bieber",
-            "url": "https://music.youtube.com/watch?v=love2",
+            "url": "love2",
             "video_id": "love2",
         },
     }
@@ -618,14 +618,14 @@ def run_checks() -> int:
             "hop": {
                 "song": "hop",
                 "artist": "Wrong Artist",
-                "url": "https://music.youtube.com/watch?v=hope1",
+                "url": "hope1",
                 "video_id": "hope1",
                 "aliases": ["hop"],
             },
             "hope": {
                 "song": "Hope",
                 "artist": "Wrong Artist",
-                "url": "https://music.youtube.com/watch?v=hope1",
+                "url": "hope1",
                 "video_id": "hope1",
                 "aliases": ["hope"],
             },
@@ -652,7 +652,7 @@ def run_checks() -> int:
             print(f"  FAIL: missing forget reply was {forgotten_reply(missing)!r}")
         else:
             print("  PASS: missing song says it was not saved")
-        remember_song("Hope", "Wrong Artist", "https://music.youtube.com/watch?v=hope1", "hope1", path, heard="hop")
+        remember_song("Hope", "Wrong Artist", "hope1", "hope1", path, heard="hop")
         named_removed = forget_song("hope", path)
         if not named_removed or load_memory(path).get("songs"):
             failed += 1
@@ -766,7 +766,7 @@ def run_checks() -> int:
 def connect_client() -> SpotifyClient:
     settings = ensure_local_config()
     client = SpotifyClient(settings)
-    print("music_service is ytmusic. Play opens a YouTube Music watch URL in the default browser.")
+    print("music_service is ytmusic. Play uses the YouTube Music desktop API.")
     print("No Spotify or Google password is requested or stored.")
     print("Pause, resume, next, and previous press the YouTube Music player buttons first.")
     return client
@@ -796,7 +796,7 @@ def play_query(client: SpotifyClient, query: str, queries: list[str] | None = No
         print(f"FAIL: {error}")
         return 1
     print(f"Chosen song: {result.get('title')}")
-    print(f"Watch URL: {result.get('url')}")
+    print(f"Video ID: {result.get('video_id') or result.get('url')}")
     if result.get("choice_transcripts"):
         print("Choice heard: " + " | ".join(str(item) for item in result.get("choice_transcripts") or []))
     if result.get("action") != "play":
@@ -837,7 +837,7 @@ def run_live() -> int:
         print(f"FAIL: {error}")
         return 1
     print(f"Chosen song: {played.get('title')}")
-    print(f"Watch URL: {played.get('url')}")
+    print(f"Video ID: {played.get('video_id') or played.get('url')}")
     if played.get("action") != "play":
         print("FAIL: could not open a YouTube Music song for the control test.")
         return 1

@@ -5,17 +5,43 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from core.config import PROJECT_ROOT, load_config
 from core.speech_to_text import LANGUAGES
+from core.volume_level import parse_volume_command
 
 DEFAULT_COMMANDS_FILE = "commands.json"
 PUNCTUATION = re.compile(r"[^\w\s\u0900-\u097F]+", re.UNICODE)
 SPACES = re.compile(r"\s+")
-CONTROL_ORDER = ("pause", "resume", "stop", "next", "previous")
+CONTROL_ORDER = (
+    "pause",
+    "resume",
+    "stop",
+    "sleep",
+    "wake",
+    "unmute",
+    "mute",
+    "volume_up",
+    "volume_down",
+    "volume_full",
+    "volume_set",
+    "next",
+    "previous",
+)
+VOLUME_INTENTS = ("unmute", "mute", "volume_up", "volume_down", "volume_full", "volume_set")
+VOLUME_SPELLINGS = {
+    "awaz": "awaaz",
+    "aavaj": "awaaz",
+    "aawaz": "awaaz",
+    "avaz": "awaaz",
+    "awaaj": "awaaz",
+    "badao": "badhao",
+    "bhadao": "badhao",
+    "आवाज": "आवाज़",
+}
 
 
 @dataclass
@@ -32,6 +58,7 @@ class RoutedCommand:
     reply: str = ""
     alternatives: list[str] = field(default_factory=list)
     conflict: list[str] = field(default_factory=list)
+    volume_level: float | None = None
 
     @property
     def matched(self) -> bool:
@@ -59,6 +86,11 @@ def load_commands(config: dict[str, Any] | None = None) -> dict[str, Any]:
 def normalize(text: str) -> str:
     cleaned = PUNCTUATION.sub(" ", text.lower())
     return SPACES.sub(" ", cleaned).strip()
+
+
+def canonicalize_volume_speech(text: str) -> str:
+    words = [VOLUME_SPELLINGS.get(word, word) for word in text.split()]
+    return " ".join(words)
 
 
 def contains_phrase(text: str, phrase: str) -> bool:
@@ -134,8 +166,11 @@ def strip_fillers(text: str, commands: dict[str, Any]) -> str:
 def command_follows(remainder: str, commands: dict[str, Any]) -> bool:
     if not remainder:
         return False
+    spoken = canonicalize_volume_speech(remainder)
+    if parse_volume_command(spoken):
+        return True
     for intent in (*CONTROL_ORDER, "wrong_song", "forget_song", "play"):
-        if first_phrase(remainder, intent_phrases(commands, intent)):
+        if first_phrase(spoken, intent_phrases(commands, intent)):
             return True
         if intent in {"next", "previous"} and has_song_word(remainder, commands):
             if first_phrase(remainder, intent_markers(commands, intent)):
@@ -223,6 +258,7 @@ def make_result(
     wake_word_heard: bool,
     commands: dict[str, Any],
     ignored: bool = False,
+    volume_level: float | None = None,
 ) -> RoutedCommand:
     needs_song = intent == "play" and not song_query
     reply = ""
@@ -232,6 +268,12 @@ def make_result(
         reply = reply_text(commands, "ask_song")
     elif intent == "unsupported":
         reply = reply_text(commands, "unsupported")
+    elif intent == "sleep":
+        reply = reply_text(commands, "sleep")
+    elif intent == "wake":
+        reply = reply_text(commands, "wake")
+    elif intent in VOLUME_INTENTS:
+        reply = reply_text(commands, intent)
     return RoutedCommand(
         intent=intent,
         action=action,
@@ -243,6 +285,7 @@ def make_result(
         ignored=ignored,
         needs_song=needs_song,
         reply=reply,
+        volume_level=volume_level,
     )
 
 
@@ -252,7 +295,7 @@ def route_text(
     language: str | None = None,
 ) -> RoutedCommand:
     catalog = commands or load_commands()
-    normalized = normalize(transcript)
+    normalized = canonicalize_volume_speech(normalize(transcript))
     remainder, wake_heard = detect_wake_word(normalized, catalog)
     if not wake_heard:
         return make_result(
@@ -267,9 +310,41 @@ def route_text(
             ignored=True,
         )
 
-    for intent in ("pause", "resume", "stop", "wrong_song", "forget_song"):
+    parsed_volume = parse_volume_command(remainder)
+    if parsed_volume is not None:
+        intent, level = parsed_volume
+        spec = intent_spec(catalog, intent)
+        return make_result(
+            intent=intent,
+            action=str(spec.get("action") or intent),
+            phrase=remainder,
+            song_query="",
+            transcript=transcript,
+            language=language,
+            wake_word_heard=True,
+            commands=catalog,
+            volume_level=level,
+        )
+
+    for intent in (
+        "pause",
+        "resume",
+        "stop",
+        "sleep",
+        "wake",
+        "unmute",
+        "mute",
+        "volume_up",
+        "volume_down",
+        "volume_full",
+        "volume_set",
+        "wrong_song",
+        "forget_song",
+    ):
         phrase = first_phrase(remainder, intent_phrases(catalog, intent))
         if phrase:
+            if intent in {"sleep", "wake"} and strip_fillers(remainder, catalog) != phrase:
+                continue
             spec = intent_spec(catalog, intent)
             return make_result(
                 intent=intent,
@@ -425,7 +500,7 @@ def log_route(result: RoutedCommand, config: dict[str, Any] | None = None) -> Pa
     if not path.is_absolute():
         path = PROJECT_ROOT / path
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S%z")
     line = (
         f"{stamp} intent={result.intent or 'none'} "
         f"action={result.action or 'none'} "

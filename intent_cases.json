@@ -221,8 +221,7 @@
   },
   {
     "text": "Reaper awaaz badha do",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "awaaz badha do",
@@ -353,53 +352,43 @@
   },
   {
     "text": "reaper Awaaz Badha do",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "Kripa Awaaz Badha do",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "ripa Awaaz Badha do",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "repair Awaaz Badha do",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "kripya Awaaz Badha do",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "रीपर आवाज बढ़ा दो",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "कृपा आवाज बढ़ा दो",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "रिप आवाज बढ़ा दो",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "रिपेयर आवाज बढ़ा दो",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "text": "कृपया आवाज बढ़ा दो",
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
   },
   {
     "alternatives": [
@@ -414,8 +403,17 @@
       "रिपेयर आवाज बढ़ा दो",
       "कृपया आवाज बढ़ा दो"
     ],
-    "intent": "unsupported",
-    "reply": "Sorry sir, yeh abhi nahi aata"
+    "intent": "volume_up"
+  },
+  {
+    "text": "reaper sleep",
+    "intent": "sleep",
+    "reply": "Theek hai sir, so rahi hoon"
+  },
+  {
+    "text": "reaper jaag jao",
+    "intent": "wake",
+    "reply": "Ji sir, main jaag gayi"
   },
   {
     "text": "reaper band ho jao",
@@ -625,5 +623,149 @@
   {
     "text": "Reaper hope bhool jao",
     "intent": "forget_song"
+  },
+  {
+    "text": "Reaper volume up",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper increase volume",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper awaaz badhao",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper sound badhao",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper आवाज़ बढ़ाओ",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper awaz badao",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper aavaj bhadao",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper volume down",
+    "intent": "volume_down"
+  },
+  {
+    "text": "Reaper decrease volume",
+    "intent": "volume_down"
+  },
+  {
+    "text": "Reaper awaaz kam karo",
+    "intent": "volume_down"
+  },
+  {
+    "text": "Reaper आवाज़ कम करो",
+    "intent": "volume_down"
+  },
+  {
+    "text": "Reaper awaz kam karo",
+    "intent": "volume_down"
+  },
+  {
+    "text": "Reaper mute",
+    "intent": "mute"
+  },
+  {
+    "text": "Reaper awaaz band karo",
+    "intent": "mute"
+  },
+  {
+    "text": "Reaper awaaz band",
+    "intent": "mute"
+  },
+  {
+    "text": "Reaper आवाज़ बंद करो",
+    "intent": "mute"
+  },
+  {
+    "text": "Reaper awaz band",
+    "intent": "mute"
+  },
+  {
+    "text": "Reaper unmute",
+    "intent": "unmute"
+  },
+  {
+    "text": "Reaper awaaz chalu karo",
+    "intent": "unmute"
+  },
+  {
+    "text": "Reaper आवाज़ चालू करो",
+    "intent": "unmute"
+  },
+  {
+    "text": "Reaper aavaj chalu karo",
+    "intent": "unmute"
+  },
+  {
+    "text": "Reaper band ho jao",
+    "intent": "stop"
+  },
+  {
+    "text": "Reaper awaaz puri",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper awaaz poori",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper full volume",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper पूरी आवाज़",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper awaz puri",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper awaaz 50%",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper awaaz 50 percent",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper volume 50",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper awaaz pachas karo",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper आवाज़ पचास करो",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper 50% karo",
+    "intent": "volume_set"
+  },
+  {
+    "text": "Reaper 50% badhao",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper badhao 50%",
+    "intent": "volume_up"
+  },
+  {
+    "text": "Reaper 50% kam karo",
+    "intent": "volume_down"
   }
 ]

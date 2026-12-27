@@ -21,6 +21,12 @@ PAIR_CHECKS = (
     ("next", "Reaper next song", "Reaper agla gaana"),
     ("previous", "Reaper previous song", "Reaper pichla gaana"),
     ("stop", "Reaper stop", "Reaper band ho jao"),
+    ("volume_up", "Reaper volume up", "Reaper awaaz badhao"),
+    ("volume_down", "Reaper volume down", "Reaper awaaz kam karo"),
+    ("mute", "Reaper mute", "Reaper awaaz band karo"),
+    ("unmute", "Reaper unmute", "Reaper awaaz chalu karo"),
+    ("volume_full", "Reaper full volume", "Reaper awaaz puri"),
+    ("volume_set", "Reaper volume 50", "Reaper awaaz 50%"),
 )
 TEST_PHRASES = tuple(phrase for _intent, english, hinglish in PAIR_CHECKS for phrase in (english, hinglish))
 

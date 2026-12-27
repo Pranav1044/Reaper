@@ -134,7 +134,17 @@
     "previous": "Pichla gaana, sir",
     "control_failed": "Sorry sir, yeh control nahi chal paya",
     "choice_cancelled": "Theek hai sir",
-    "choice_timeout": "Theek hai sir"
+    "choice_timeout": "Theek hai sir",
+    "sleep": "Theek hai sir, so rahi hoon",
+    "wake": "Ji sir, main jaag gayi",
+    "already_awake": "Main jaag rahi hoon sir",
+    "already_sleeping": "Main so rahi hoon sir",
+    "volume_up": "Awaaz badha di sir",
+    "volume_down": "Awaaz kam kar di sir",
+    "mute": "Awaaz band kar di sir",
+    "unmute": "Awaaz chalu kar di sir",
+    "volume_full": "Awaaz poori kar di sir",
+    "volume_set": "Awaaz set kar di sir"
   },
   "intents": {
     "pause": {
@@ -292,6 +302,112 @@
         "यह गाना भूल जाओ",
         "ये गाना भूल जाओ"
       ]
+    },
+    "sleep": {
+      "action": "sleep",
+      "phrases": [
+        "sleep",
+        "go to sleep",
+        "so jao",
+        "so ja",
+        "so jaao",
+        "सो जाओ",
+        "सो जा"
+      ]
+    },
+    "wake": {
+      "action": "wake",
+      "phrases": [
+        "wake up",
+        "jaag jao",
+        "jaago",
+        "uth jao",
+        "uth ja",
+        "shuru ho jao",
+        "जाग जाओ",
+        "जागो",
+        "उठ जाओ",
+        "शुरू हो जाओ"
+      ]
+    },
+    "volume_up": {
+      "action": "volume_up",
+      "phrases": [
+        "volume up",
+        "increase volume",
+        "awaaz badhao",
+        "awaaz badha do",
+        "awaaz badha",
+        "sound badhao",
+        "sound badha do",
+        "आवाज़ बढ़ाओ",
+        "आवाज़ बढ़ा दो",
+        "आवाज बढ़ाओ",
+        "आवाज बढ़ा दो"
+      ]
+    },
+    "volume_down": {
+      "action": "volume_down",
+      "phrases": [
+        "volume down",
+        "decrease volume",
+        "awaaz kam karo",
+        "awaaz kam kar do",
+        "awaaz kam",
+        "आवाज़ कम करो",
+        "आवाज़ कम कर दो",
+        "आवाज कम करो",
+        "आवाज कम कर दो"
+      ]
+    },
+    "mute": {
+      "action": "mute",
+      "phrases": [
+        "mute",
+        "awaaz band karo",
+        "awaaz band kar do",
+        "awaaz band",
+        "आवाज़ बंद करो",
+        "आवाज़ बंद कर दो",
+        "आवाज़ बंद",
+        "आवाज बंद करो",
+        "आवाज बंद कर दो",
+        "आवाज बंद"
+      ]
+    },
+    "unmute": {
+      "action": "unmute",
+      "phrases": [
+        "unmute",
+        "un mute",
+        "awaaz chalu karo",
+        "awaaz chalu kar do",
+        "awaaz chalu",
+        "आवाज़ चालू करो",
+        "आवाज़ चालू कर दो",
+        "आवाज़ चालू",
+        "आवाज चालू करो",
+        "आवाज चालू कर दो",
+        "आवाज चालू"
+      ]
+    },
+    "volume_full": {
+      "action": "volume_full",
+      "phrases": [
+        "full volume",
+        "awaaz puri",
+        "awaaz poori",
+        "awaaz puri karo",
+        "awaaz poori karo",
+        "पूरी आवाज़",
+        "पूरी आवाज",
+        "आवाज़ पूरी",
+        "आवाज पूरी"
+      ]
+    },
+    "volume_set": {
+      "action": "volume_set",
+      "phrases": []
     },
     "play": {
       "action": "play",

@@ -1,34 +1,17 @@
-"""Search YouTube Music and open a music.youtube.com watch link."""
+"""Parse YouTube Music search results and play through the desktop API."""
 
 from __future__ import annotations
 
-import json
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
-import webbrowser
 from typing import Any
 
 from core.song_match import Track
 
-SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
-WATCH_URL = "https://music.youtube.com/watch?v={video_id}"
-OEMBED_URL = "https://www.youtube.com/oembed?format=json&url={url}"
-SONGS_FILTER = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-)
 SPOTIFY_FIELD = re.compile(r"\b(?:track|artist):", re.IGNORECASE)
 
 
 class YouTubeMusicError(RuntimeError):
     """A YouTube Music problem that Reaper can say out loud."""
-
-
-def watch_url(video_id: str) -> str:
-    return WATCH_URL.format(video_id=video_id)
 
 
 def _text_from_runs(node: Any) -> str:
@@ -101,7 +84,7 @@ def _track_from_item(item: dict[str, Any]) -> Track | None:
         return None
     return Track(
         id=video_id,
-        uri=watch_url(video_id),
+        uri=video_id,
         name=title,
         artists=_artists_from_subtitle(subtitle),
     )
@@ -129,7 +112,7 @@ def plain_search_query(query: str) -> str:
 
 
 class YouTubeMusicClient:
-    """YouTube Music search. Liked songs stay unused for now."""
+    """YouTube Music search and play through the desktop API."""
 
     def __init__(self) -> None:
         self.service = "ytmusic"
@@ -141,45 +124,12 @@ class YouTubeMusicClient:
         cleaned = plain_search_query(query)
         if not cleaned:
             return []
-        payload = {
-            "context": {
-                "client": {
-                    "clientName": "WEB_REMIX",
-                    "clientVersion": "1.20241218.01.00",
-                    "hl": "en",
-                    "gl": "IN",
-                }
-            },
-            "query": cleaned,
-            "params": SONGS_FILTER,
-        }
-        request = urllib.request.Request(
-            SEARCH_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "User-Agent": USER_AGENT,
-                "Content-Type": "application/json",
-                "Origin": "https://music.youtube.com",
-                "Referer": "https://music.youtube.com/",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
-            raise YouTubeMusicError(f"YouTube Music search failed: {error}") from error
+        from skills.ytmusic_api import YtmApiError, search_api_tracks
 
-        found: list[Track] = []
-        _walk_tracks(data, found)
-        unique: list[Track] = []
-        seen: set[str] = set()
-        for track in found:
-            if track.id in seen:
-                continue
-            seen.add(track.id)
-            unique.append(track)
-        return unique
+        try:
+            return search_api_tracks(cleaned)
+        except YtmApiError as error:
+            raise YouTubeMusicError(str(error)) from error
 
     def liked_track_ids(self) -> set[str]:
         return set()
@@ -188,21 +138,17 @@ class YouTubeMusicClient:
         return set()
 
     def confirm_track(self, track: Track) -> dict[str, str]:
-        url = OEMBED_URL.format(url=urllib.parse.quote(track.uri, safe=""))
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        try:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
-            raise YouTubeMusicError(
-                f"YouTube Music watch URL could not be confirmed: {error}"
-            ) from error
+        if not track.id:
+            raise YouTubeMusicError("No videoId was given for API playback.")
         return {
-            "title": str(data.get("title") or track.name),
-            "artist": str(data.get("author_name") or track.artist_label),
+            "title": track.name,
+            "artist": track.artist_label,
         }
 
     def open_track(self, track: Track) -> None:
-        opened = webbrowser.open(track.uri, new=2)
-        if not opened:
-            raise YouTubeMusicError("The default browser did not open the YouTube Music watch URL.")
+        from skills.ytmusic_api import YtmApiError, play_video_id
+
+        try:
+            play_video_id(track.id, title=track.name, artist=track.artist_label)
+        except YtmApiError as error:
+            raise YouTubeMusicError(str(error)) from error
