@@ -45,7 +45,14 @@ class SpotifyClient:
             self.api.connect()
 
     def search_tracks(self, query: str) -> list[Track]:
-        return self._source().search_tracks(query)
+        try:
+            return self._source().search_tracks(query)
+        except YouTubeMusicError as error:
+            if self.ytmusic is not None:
+                from skills.ytmusic_api import speak_api_failure
+
+                speak_api_failure(str(error), self.config)
+            raise
 
     def liked_track_ids(self) -> set[str]:
         return set()
@@ -257,11 +264,9 @@ class SpotifyClient:
         return played
 
     def _remember_if_opened(self, played: dict[str, Any], open_browser: bool, heard: str = "") -> None:
-        if not open_browser:
-            print("Song was not saved: the browser was not asked to open.")
-            return
+        del open_browser
         if not played.get("opened") or played.get("action") != "play":
-            print(f"Song was not saved: {played.get('reason') or 'the song did not open'}")
+            print(f"Song was not saved: {played.get('reason') or 'the song did not play'}")
             return
         remember_song(
             str(played.get("title") or played.get("query") or ""),
@@ -333,23 +338,34 @@ class SpotifyClient:
             }
         if self.ytmusic is None:
             raise SpotifyError("YouTube Music is not ready.")
-        confirmed = self.ytmusic.confirm_track(track)
-        if open_browser:
-            self.ytmusic.open_track(track)
-            from skills.ad_watch import start_watching
+        del open_browser
+        from skills.ytmusic_api import YtmApiError, play_video_id, speak_api_failure
 
-            start_watching(self.config)
+        try:
+            played = play_video_id(
+                track.id,
+                title=track.name,
+                artist=track.artist_label,
+                query=query or track.name,
+                config=self.config,
+            )
+        except YtmApiError as error:
+            speak_api_failure(str(error), self.config)
+            raise YouTubeMusicError(str(error)) from error
+        from skills.ad_watch import start_watching
+
+        start_watching(self.config)
         return {
             "query": query or track.name,
             "action": "play",
-            "how": "ytmusic",
+            "how": "ytmusic-api",
             "video_id": track.id,
-            "title": confirmed["title"] or track.name,
-            "artist": track.artist_label,
-            "channel": confirmed["artist"],
-            "url": track.uri,
+            "title": played.get("playing_title") or played.get("title") or track.name,
+            "artist": played.get("playing_artist") or track.artist_label,
+            "channel": played.get("playing_artist") or track.artist_label,
+            "url": track.id,
             "confirmed": True,
-            "opened": open_browser,
+            "opened": True,
             "reply": "",
         }
 

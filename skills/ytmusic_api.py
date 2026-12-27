@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -53,8 +54,40 @@ def log_line(message: str, config: dict[str, Any] | None = None) -> Path:
 
 
 def report_failure(message: str, config: dict[str, Any] | None = None) -> None:
-    print(message)
+    print(message, flush=True)
     log_line(message, config)
+
+
+API_FAIL_REPLY = "Sir, YouTube Music API se gaana nahi chal paya"
+VOICE_FAIL_TIMEOUT = 20
+
+
+def speak_api_failure(message: str, config: dict[str, Any] | None = None) -> None:
+    report_failure(message, config)
+    result: dict[str, Any] = {}
+
+    def worker() -> None:
+        try:
+            from core.voice import VoiceReply
+
+            VoiceReply(config).speak(API_FAIL_REPLY)
+            result["ok"] = True
+        except Exception as error:
+            result["error"] = error
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(VOICE_FAIL_TIMEOUT)
+    if thread.is_alive():
+        fail_text = "Voice reply timed out."
+        print(fail_text, flush=True)
+        log_line(fail_text, config)
+        return
+    error = result.get("error")
+    if error is not None:
+        fail_text = f"Voice reply failed: {error}"
+        print(fail_text, flush=True)
+        log_line(fail_text, config)
 
 
 def api_settings(config: dict[str, Any] | None = None) -> dict[str, str]:
@@ -584,25 +617,19 @@ def _song_fields(payload: Any) -> tuple[str, str, str]:
     )
 
 
-def play_typed_song(
-    query: str,
-    *,
+def _session(
     config: dict[str, Any] | None = None,
+    *,
     http: HttpFn | None = None,
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
-) -> dict[str, Any]:
-    song_name = " ".join(str(query or "").split())
-    if not song_name:
-        raise YtmApiError("Type a song name.")
-
+) -> tuple[dict[str, Any], Callable[[str, str, dict[str, Any] | None, set[int]], Any], Callable[[float], None]]:
     settings = dict(config or ensure_local_config())
     info = api_settings(settings)
     sender = http or http_request
     pause = sleeper or time.sleep
     ready = ensure_app or (lambda base: ensure_app_api(base))
     ready(info["base"])
-
     token, settings = get_access_token(settings, http=sender)
 
     def call(method: str, path: str, body: dict[str, Any] | None, expected: set[int]) -> Any:
@@ -629,6 +656,98 @@ def play_typed_song(
                 expected=expected,
             )
 
+    return settings, call, pause
+
+
+def search_api_tracks(
+    query: str,
+    *,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> list[Track]:
+    song_name = " ".join(str(query or "").split())
+    if not song_name:
+        return []
+    _settings, call, pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    wait_for_player(call, sleeper=pause)
+    payload = call("POST", "/api/v1/search", search_body(song_name), {200})
+    return tracks_from_search(payload)
+
+
+def play_video_id(
+    video_id: str,
+    *,
+    title: str = "",
+    artist: str = "",
+    query: str = "",
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    track_id = str(video_id or "").strip()
+    if not track_id:
+        raise YtmApiError("No videoId was given for API playback.")
+    track = Track(id=track_id, uri=track_id, name=title or track_id, artists=[artist] if artist else [])
+    settings, call, pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    return _play_track(
+        track,
+        query=query or title or track_id,
+        settings=settings,
+        call=call,
+        pause=pause,
+    )
+
+
+def play_typed_song(
+    query: str,
+    *,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> dict[str, Any]:
+    song_name = " ".join(str(query or "").split())
+    if not song_name:
+        raise YtmApiError("Type a song name.")
+    settings, call, pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    wait_for_player(call, sleeper=pause)
+    search_payload = call("POST", "/api/v1/search", search_body(song_name), {200})
+    track = best_search_track(song_name, search_payload)
+    return _play_track(
+        track,
+        query=song_name,
+        settings=settings,
+        call=call,
+        pause=pause,
+    )
+
+
+def _play_track(
+    track: Track,
+    *,
+    query: str,
+    settings: dict[str, Any],
+    call: Callable[[str, str, dict[str, Any] | None, set[int]], Any],
+    pause: Callable[[float], None],
+) -> dict[str, Any]:
     song_status, song_payload = wait_for_player(call, sleeper=pause)
     queue_status = 204
     try:
@@ -637,8 +756,6 @@ def play_typed_song(
     except YtmApiError:
         queue_status = 204
 
-    search_payload = call("POST", "/api/v1/search", search_body(song_name), {200})
-    track = best_search_track(song_name, search_payload)
     nothing_playing = song_status == 204 or queue_status == 204
     queued = False
 
@@ -683,7 +800,7 @@ def play_typed_song(
         pause(0.4)
 
     result = {
-        "query": song_name,
+        "query": query,
         "video_id": track.id,
         "title": track.name,
         "artist": track.artist_label,
@@ -700,7 +817,7 @@ def play_typed_song(
             f"{track.name} ({track.id}). Now playing: {playing_title or 'unknown'}."
         )
     log_line(
-        f"played query={song_name} videoId={track.id} title={track.name}",
+        f"played query={query} videoId={track.id} title={track.name}",
         settings,
     )
     return result

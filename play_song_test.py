@@ -29,11 +29,23 @@ from skills.ytmusic_api import (
 ROOT = Path(__file__).resolve().parent
 API_PATH = ROOT / "ytm-api.json"
 SCRIPT_PATH = ROOT / "play_song.py"
+RUN_PATH = ROOT / "reaper.py"
 CLIENT_PATH = ROOT / "skills" / "ytmusic_api.py"
+PLAYBACK_PATHS = (
+    RUN_PATH,
+    SCRIPT_PATH,
+    CLIENT_PATH,
+    ROOT / "skills" / "ytmusic.py",
+    ROOT / "skills" / "youtube.py",
+    ROOT / "skills" / "spotify.py",
+    ROOT / "spotify_test.py",
+    ROOT / "controls_test.py",
+)
 GITIGNORE_PATH = ROOT / ".gitignore"
 EXAMPLE_PATH = ROOT / "config.example.json"
 BANNED_IMPORTS = {
     "webbrowser",
+    "pywhatkit",
     "pyautogui",
     "keyboard",
     "mouse",
@@ -42,11 +54,18 @@ BANNED_IMPORTS = {
 }
 BANNED_CALLS = {
     "webbrowser.open",
+    "pywhatkit",
     "SetForegroundWindow",
     "mouse_event",
     "keybd_event",
     "SendInput",
 }
+BANNED_TEXT = (
+    "youtube.com",
+    "youtu.be",
+    "music.youtube.com",
+    "watch?v=",
+)
 
 
 def load_api() -> dict[str, Any]:
@@ -586,14 +605,77 @@ def imported_names(path: Path) -> set[str]:
 
 def check_no_automation() -> bool:
     ok = True
-    for path in (SCRIPT_PATH, CLIENT_PATH):
+    for path in PLAYBACK_PATHS:
+        if not path.is_file():
+            ok = fail("no automation", f"missing {path.name}") and ok
+            continue
         names = imported_names(path)
         banned = sorted(name for name in names if name in BANNED_IMPORTS or name.split(".")[0] in BANNED_IMPORTS)
         text = path.read_text(encoding="utf-8")
         hits = [item for item in BANNED_CALLS if item in text]
-        if banned or hits:
-            ok = fail("no automation", f"{path.name} uses {banned or hits}") and ok
-    return pass_("no browser, mouse, or keyboard automation") if ok else False
+        links = [item for item in BANNED_TEXT if item in text]
+        startfile_url = "os.startfile" in text and ("http://" in text or "https://" in text)
+        if banned or hits or links or startfile_url:
+            ok = fail("no automation", f"{path.name} uses {banned or hits or links or ['os.startfile URL']}") and ok
+    return pass_("no browser, mouse, keyboard, or YouTube links") if ok else False
+
+
+def check_run_file() -> bool:
+    if not RUN_PATH.is_file():
+        return fail("run file", "reaper.py is missing")
+    run_text = RUN_PATH.read_text(encoding="utf-8")
+    play_text = SCRIPT_PATH.read_text(encoding="utf-8")
+    ok = True
+    if "API playback" not in run_text or "print_startup" not in run_text:
+        ok = fail("startup", "reaper.py must print the file path and API playback") and ok
+    if "play_typed_song" not in run_text:
+        ok = fail("run file", "reaper.py must use play_typed_song") and ok
+    if "speak_api_failure" not in run_text:
+        ok = fail("run file", "reaper.py must speak and log API failures") and ok
+    if "from reaper import main" not in play_text or "play_typed_song" in play_text:
+        ok = fail("play_song.py", "play_song.py must use the reaper.py playback path") and ok
+    if "API playback" not in play_text:
+        ok = fail("play_song.py", "play_song.py must print API playback") and ok
+    client_text = CLIENT_PATH.read_text(encoding="utf-8")
+    if "speak_api_failure" not in client_text or "API_FAIL_REPLY" not in client_text:
+        ok = fail("voice failure", "API failures must be spoken and logged") and ok
+    spotify_text = (ROOT / "skills" / "spotify.py").read_text(encoding="utf-8")
+    if "play_video_id" not in spotify_text or "open_track" in spotify_text:
+        ok = fail("spotify play", "SpotifyClient.play_track must use the desktop API") and ok
+    return pass_("reaper.py is the API playback run file") if ok else False
+
+
+def check_api_failure_speaks() -> bool:
+    import skills.ytmusic_api as client
+
+    spoken: list[str] = []
+    logged: list[str] = []
+    original_log = client.log_line
+
+    class FakeVoice:
+        def __init__(self, config=None) -> None:
+            del config
+
+        def speak(self, text: str, voice: str | None = None, style: str | None = None) -> str:
+            del voice, style
+            spoken.append(text)
+            return "fake"
+
+    client.log_line = lambda message, config=None: logged.append(message) or (ROOT / "logs" / "reaper.log")  # type: ignore[assignment]
+    import core.voice as voice_mod
+
+    original_voice = voice_mod.VoiceReply
+    voice_mod.VoiceReply = FakeVoice  # type: ignore[misc, assignment]
+    try:
+        client.speak_api_failure("YouTube Music.exe was not found", {"log_file": "logs/reaper.log"})
+    finally:
+        client.log_line = original_log  # type: ignore[assignment]
+        voice_mod.VoiceReply = original_voice
+    if spoken != [client.API_FAIL_REPLY]:
+        return fail("voice failure", f"spoke {spoken}")
+    if "YouTube Music.exe was not found" not in logged:
+        return fail("voice failure", f"did not log the error: {logged}")
+    return pass_("API failure is spoken and logged")
 
 
 def check_local_secret_files() -> bool:
@@ -630,6 +712,8 @@ def run_checks() -> int:
         check_hidden_start,
         check_start_missing_exe,
         check_no_automation,
+        check_run_file,
+        check_api_failure_speaks,
         check_local_secret_files,
     ]
     failed = 0
