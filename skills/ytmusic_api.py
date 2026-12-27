@@ -81,11 +81,16 @@ class SongNotFoundError(YtmApiError):
     """No search result matched the requested title and artist."""
 
 
-VOLUME_STEP = 15.0
+VOLUME_UP_STEP = 20.0
+VOLUME_DOWN_STEP = 10.0
 VOLUME_MIN = 0.0
 VOLUME_MAX = 100.0
+VOLUME_FULL = 100.0
 LISTEN_DUCK_VOLUME = 20.0
 VOLUME_MATCH_EPSILON = 0.01
+
+_saved_volume: float | None = None
+_active_duck: dict[str, Any] | None = None
 
 
 def volume_body(volume: float) -> dict[str, float]:
@@ -98,6 +103,37 @@ def clamp_volume(volume: float) -> float:
 
 def volumes_match(left: float, right: float) -> bool:
     return abs(float(left) - float(right)) <= VOLUME_MATCH_EPSILON
+
+
+def reset_volume_memory() -> None:
+    global _saved_volume, _active_duck
+    _saved_volume = None
+    _active_duck = None
+
+
+def saved_volume_level() -> float | None:
+    return _saved_volume
+
+
+def remember_volume_level(level: float) -> float:
+    global _saved_volume
+    _saved_volume = clamp_volume(level)
+    return _saved_volume
+
+
+def working_volume_level(state: float, muted: bool) -> float:
+    if muted and _saved_volume is not None:
+        return _saved_volume
+    if _active_duck is not None:
+        return float(_active_duck.get("restore_to", _active_duck["original"]))
+    return float(state)
+
+
+def note_volume_result(level: float, muted: bool) -> None:
+    remember_volume_level(level)
+    if _active_duck is not None:
+        _active_duck["restore_to"] = float(level)
+        _active_duck["stay_muted"] = bool(muted)
 
 
 def read_volume_state(
@@ -151,13 +187,42 @@ def write_volume(
     return status == 204
 
 
+def write_mute_state(
+    muted: bool,
+    config: dict[str, Any] | None = None,
+    *,
+    http: HttpFn | None = None,
+) -> bool:
+    current = read_volume_state(config, http=http)
+    if current is None:
+        return False
+    _state, is_muted = current
+    if is_muted == muted:
+        return True
+    settings = config or load_config()
+    info = api_settings(settings)
+    if not info["token"]:
+        return False
+    sender = http or http_request
+    try:
+        status, _payload = sender(
+            "POST",
+            f"{info['base']}/api/v1/toggle-mute",
+            token=info["token"],
+        )
+    except YtmApiError:
+        return False
+    return status == 204
+
+
 def begin_listen_duck(
     config: dict[str, Any] | None = None,
     *,
     http: HttpFn | None = None,
     api_ready: Callable[[str], bool] | None = None,
-) -> dict[str, float] | None:
+) -> dict[str, Any] | None:
     """Save the song volume and lower it to 20 as soon as Reaper is woken."""
+    global _active_duck
     settings = dict(config or load_config())
     info = api_settings(settings)
     ready = api_ready or api_responds
@@ -166,33 +231,46 @@ def begin_listen_duck(
     current = read_volume_state(settings, http=http)
     if current is None:
         return None
-    state, _muted = current
+    state, muted = current
+    if muted and _saved_volume is not None:
+        intended = _saved_volume
+    else:
+        intended = float(state)
+        remember_volume_level(intended)
     ducked_to = state
     if state > LISTEN_DUCK_VOLUME:
         if not write_volume(LISTEN_DUCK_VOLUME, settings, http=http):
             return None
         ducked_to = LISTEN_DUCK_VOLUME
-    return {"original": state, "ducked_to": ducked_to}
+    session = {
+        "original": intended,
+        "ducked_to": ducked_to,
+        "restore_to": intended,
+        "stay_muted": muted,
+        "started_muted": muted,
+    }
+    _active_duck = session
+    return session
 
 
 def end_listen_duck(
-    session: dict[str, float] | None,
+    session: dict[str, Any] | None,
     config: dict[str, Any] | None = None,
     *,
     http: HttpFn | None = None,
 ) -> None:
-    """Restore the saved volume unless the song volume was changed meanwhile."""
+    """Restore the intended song volume. Ducking never replaces the saved level."""
+    global _active_duck
     if not session:
+        _active_duck = None
         return
-    original = float(session["original"])
-    ducked_to = float(session["ducked_to"])
-    current = read_volume_state(config, http=http)
-    if current is None:
-        write_volume(original, config, http=http)
-        return
-    state, _muted = current
-    if volumes_match(state, ducked_to):
-        write_volume(original, config, http=http)
+    restore_to = float(session.get("restore_to", session["original"]))
+    stay_muted = bool(session.get("stay_muted"))
+    write_volume(restore_to, config, http=http)
+    write_mute_state(stay_muted, config, http=http)
+    if not stay_muted:
+        remember_volume_level(restore_to)
+    _active_duck = None
 
 
 def _speak_line(
@@ -1299,6 +1377,37 @@ def set_player_volume(
     return target
 
 
+def apply_volume_level(
+    volume: float,
+    *,
+    muted: bool,
+    config: dict[str, Any] | None = None,
+    http: HttpFn | None = None,
+    ensure_app: Callable[[str], None] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+) -> float:
+    target = clamp_volume(volume)
+    _settings, call, _pause = _session(
+        config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    _state, is_muted = _volume_payload(call("GET", "/api/v1/volume", None, {200}))
+    ducked = _active_duck is not None
+    if not ducked:
+        call("POST", "/api/v1/volume", volume_body(target), {204})
+        if is_muted != muted:
+            call("POST", "/api/v1/toggle-mute", None, {204})
+    elif is_muted and not muted:
+        call("POST", "/api/v1/toggle-mute", None, {204})
+    elif not is_muted and muted:
+        call("POST", "/api/v1/toggle-mute", None, {204})
+    note_volume_result(target, muted)
+    hide_youtube_music_windows()
+    return target
+
+
 def change_player_volume(
     delta: float,
     *,
@@ -1307,14 +1416,16 @@ def change_player_volume(
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
 ) -> float:
-    state, _muted = read_player_volume(
+    state, muted = read_player_volume(
         config=config,
         http=http,
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
-    return set_player_volume(
-        state + delta,
+    base = working_volume_level(state, muted)
+    return apply_volume_level(
+        base + delta,
+        muted=False,
         config=config,
         http=http,
         ensure_app=ensure_app,
@@ -1330,7 +1441,7 @@ def volume_up(
     sleeper: Callable[[float], None] | None = None,
 ) -> float:
     return change_player_volume(
-        VOLUME_STEP,
+        VOLUME_UP_STEP,
         config=config,
         http=http,
         ensure_app=ensure_app,
@@ -1346,7 +1457,7 @@ def volume_down(
     sleeper: Callable[[float], None] | None = None,
 ) -> float:
     return change_player_volume(
-        -VOLUME_STEP,
+        -VOLUME_DOWN_STEP,
         config=config,
         http=http,
         ensure_app=ensure_app,
@@ -1354,25 +1465,21 @@ def volume_down(
     )
 
 
-def set_player_mute(
-    muted: bool,
+def volume_full(
     *,
     config: dict[str, Any] | None = None,
     http: HttpFn | None = None,
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
-) -> bool:
-    _settings, call, _pause = _session(
-        config,
+) -> float:
+    return apply_volume_level(
+        VOLUME_FULL,
+        muted=False,
+        config=config,
         http=http,
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
-    _state, is_muted = _volume_payload(call("GET", "/api/v1/volume", None, {200}))
-    if is_muted != muted:
-        call("POST", "/api/v1/toggle-mute", None, {204})
-    hide_youtube_music_windows()
-    return muted
 
 
 def mute_song(
@@ -1382,13 +1489,23 @@ def mute_song(
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
 ) -> bool:
-    return set_player_mute(
-        True,
+    state, muted = read_player_volume(
         config=config,
         http=http,
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
+    level = working_volume_level(state, muted)
+    remember_volume_level(level)
+    apply_volume_level(
+        level,
+        muted=True,
+        config=config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    return True
 
 
 def unmute_song(
@@ -1398,13 +1515,22 @@ def unmute_song(
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
 ) -> bool:
-    return set_player_mute(
-        False,
+    state, muted = read_player_volume(
         config=config,
         http=http,
         ensure_app=ensure_app,
         sleeper=sleeper,
     )
+    level = _saved_volume if _saved_volume is not None else working_volume_level(state, muted)
+    apply_volume_level(
+        level,
+        muted=False,
+        config=config,
+        http=http,
+        ensure_app=ensure_app,
+        sleeper=sleeper,
+    )
+    return False
 
 
 def _play_track(

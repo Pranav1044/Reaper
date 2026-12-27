@@ -35,9 +35,12 @@ from skills.ytmusic_api import (
     begin_listen_duck,
     end_listen_duck,
     mute_song,
+    reset_volume_memory,
+    saved_volume_level,
     unmute_song,
     volume_body,
     volume_down,
+    volume_full,
     volume_request_plan,
     volume_up,
 )
@@ -1216,9 +1219,12 @@ def check_speak_ducks_volume() -> bool:
     client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
     config = _volume_config(fake)
     session = None
+    reset_volume_memory()
     try:
         session = begin_listen_duck(config, http=fake, api_ready=lambda base: True)
         speak_text("Kaunsa gaana, sir?", config, http=fake, api_ready=lambda base: True)
+        end_listen_duck(session, config, http=fake)
+        session = None
         already_low = FakeApi()
         already_low.volume = 12.0
         low_session = begin_listen_duck(
@@ -1226,14 +1232,46 @@ def check_speak_ducks_volume() -> bool:
             http=already_low,
             api_ready=lambda base: True,
         )
-        changed = FakeApi()
-        changed_session = begin_listen_duck(
-            _volume_config(changed),
-            http=changed,
+        end_listen_duck(low_session, _volume_config(already_low), http=already_low)
+        commanded = FakeApi()
+        commanded.volume = 50.0
+        commanded_config = _volume_config(commanded)
+        commanded_session = begin_listen_duck(
+            commanded_config,
+            http=commanded,
             api_ready=lambda base: True,
         )
-        changed.volume = 35.0
-        end_listen_duck(changed_session, _volume_config(changed), http=changed)
+        volume_up(
+            config=commanded_config,
+            http=commanded,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+        ducked_after_command = commanded.volume
+        saved_after_command = saved_volume_level()
+        end_listen_duck(commanded_session, commanded_config, http=commanded)
+        muted_duck = FakeApi()
+        muted_duck.volume = 60.0
+        muted_config = _volume_config(muted_duck)
+        mute_song(
+            config=muted_config,
+            http=muted_duck,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+        muted_session = begin_listen_duck(
+            muted_config,
+            http=muted_duck,
+            api_ready=lambda base: True,
+        )
+        saved_during_duck = saved_volume_level()
+        mute_song(
+            config=muted_config,
+            http=muted_duck,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+        end_listen_duck(muted_session, muted_config, http=muted_duck)
         failed = FakeApi()
         failed_session = begin_listen_duck(
             _volume_config(failed),
@@ -1248,6 +1286,7 @@ def check_speak_ducks_volume() -> bool:
         end_listen_duck(session, config, http=fake)
         voice_mod.VoiceReply = original_voice
         client.log_line = original_log  # type: ignore[assignment]
+        reset_volume_memory()
 
     paths = _volume_paths(fake)
     ok = True
@@ -1262,10 +1301,16 @@ def check_speak_ducks_volume() -> bool:
         ok = fail("duck", f"volume while speaking was {volumes_while_speaking}") and ok
     if fake.volume != 80.0:
         ok = fail("duck", f"volume was not restored: {fake.volume}") and ok
-    if already_low.volume != 12.0 or low_session != {"original": 12.0, "ducked_to": 12.0}:
+    if already_low.volume != 12.0 or (low_session or {}).get("original") != 12.0:
         ok = fail("duck", f"already-low volume changed: {already_low.volume} {low_session}") and ok
-    if changed.volume != 35.0:
-        ok = fail("duck", f"changed volume was overwritten: {changed.volume}") and ok
+    if ducked_after_command != 20.0 or saved_after_command != 70.0:
+        ok = fail("duck", f"volume command overwrote duck or saved level: {ducked_after_command} {saved_after_command}") and ok
+    if commanded.volume != 70.0:
+        ok = fail("duck", f"volume command did not restore the new level: {commanded.volume}") and ok
+    if saved_during_duck != 60.0:
+        ok = fail("duck", f"ducking overwrote the saved mute level: {saved_during_duck}") and ok
+    if not muted_duck.muted or muted_duck.volume != 60.0:
+        ok = fail("duck", f"mute was not kept after restore: muted={muted_duck.muted} volume={muted_duck.volume}") and ok
     if failed.volume != 80.0:
         ok = fail("duck", f"volume was not restored after a failed command: {failed.volume}") and ok
     if any(call.get("token") == "" for call in fake.calls):
@@ -1305,6 +1350,10 @@ def check_volume_commands() -> bool:
         ("unmute", "Reaper unmute"),
         ("unmute", "Reaper awaaz chalu karo"),
         ("unmute", "Reaper आवाज़ चालू करो"),
+        ("volume_full", "Reaper awaaz puri"),
+        ("volume_full", "Reaper awaaz poori"),
+        ("volume_full", "Reaper full volume"),
+        ("volume_full", "Reaper पूरी आवाज़"),
         ("stop", "Reaper band ho jao"),
     )
     for intent, text in phrases:
@@ -1315,6 +1364,7 @@ def check_volume_commands() -> bool:
             ok = fail("volume route", f"{text!r} was treated as a song name") and ok
 
     fake = FakeApi()
+    fake.volume = 50.0
     config = _volume_config(fake)
     kwargs = {
         "config": config,
@@ -1322,43 +1372,68 @@ def check_volume_commands() -> bool:
         "ensure_app": lambda base: None,
         "sleeper": lambda seconds: None,
     }
+    reset_volume_memory()
     try:
         volume_up(**kwargs)
-        if fake.volume != 95.0:
+        if fake.volume != 70.0:
             ok = fail("volume up", f"volume became {fake.volume}") and ok
         volume_down(**kwargs)
-        if fake.volume != 80.0:
+        if fake.volume != 60.0:
             ok = fail("volume down", f"volume became {fake.volume}") and ok
+        mute_song(**kwargs)
+        if not fake.muted or saved_volume_level() != 60.0:
+            ok = fail("mute", f"mute did not save 60: muted={fake.muted} saved={saved_volume_level()}") and ok
+        unmute_song(**kwargs)
+        if fake.muted or fake.volume != 60.0:
+            ok = fail("unmute", f"unmute was not at the saved level: muted={fake.muted} volume={fake.volume}") and ok
+        volume_full(**kwargs)
+        if fake.volume != 100.0 or fake.muted:
+            ok = fail("full volume", f"full volume became {fake.volume} muted={fake.muted}") and ok
         fake.volume = 90.0
         volume_up(**kwargs)
         if fake.volume != 100.0:
             ok = fail("volume clamp", f"volume became {fake.volume}") and ok
-        fake.volume = 10.0
+        fake.volume = 5.0
         volume_down(**kwargs)
         if fake.volume != 0.0:
             ok = fail("volume clamp", f"volume became {fake.volume}") and ok
-        fake.volume = 80.0
+        fake.volume = 50.0
+        fake.muted = False
         mute_song(**kwargs)
-        if not fake.muted:
-            ok = fail("mute", "mute did not mute the song") and ok
+        volume_up(**kwargs)
+        if fake.muted or fake.volume != 70.0:
+            ok = fail("muted up", f"muted 50 then up became {fake.volume} muted={fake.muted}") and ok
+        fake.volume = 50.0
+        fake.muted = False
+        mute_song(**kwargs)
+        volume_down(**kwargs)
+        if fake.muted or fake.volume != 40.0:
+            ok = fail("muted down", f"muted 50 then down became {fake.volume} muted={fake.muted}") and ok
+        fake.volume = 50.0
+        fake.muted = False
+        mute_song(**kwargs)
+        volume_full(**kwargs)
+        if fake.muted or fake.volume != 100.0:
+            ok = fail("muted full", f"muted full became {fake.volume} muted={fake.muted}") and ok
+        mute_song(**kwargs)
         mute_song(**kwargs)
         if not fake.muted:
             ok = fail("mute", "a second mute unmuted the song") and ok
         unmute_song(**kwargs)
-        if fake.muted:
-            ok = fail("unmute", "unmute did not unmute the song") and ok
         unmute_song(**kwargs)
         if fake.muted:
             ok = fail("unmute", "a second unmute muted the song") and ok
     except YtmApiError as error:
+        reset_volume_memory()
         return fail("volume commands", str(error))
+    reset_volume_memory()
 
     paths = _volume_paths(fake)
     volume_posts = [body for method, path, body in paths if method == "POST" and path == "/api/v1/volume"]
     mute_posts = [path for method, path, _body in paths if method == "POST" and path == "/api/v1/toggle-mute"]
-    if {"volume": 95.0} not in volume_posts or {"volume": 80.0} not in volume_posts:
+    if {"volume": 70.0} not in volume_posts or {"volume": 60.0} not in volume_posts or {"volume": 100.0} not in volume_posts:
         ok = fail("volume commands", f"unexpected volume posts: {volume_posts}") and ok
-    if len(mute_posts) != 2:
+    if len(mute_posts) < 2:
         ok = fail("mute", f"toggle-mute calls: {mute_posts}") and ok
     if any(path not in {"/api/v1/volume", "/api/v1/toggle-mute", "/api/v1/song"} and not path.startswith("/auth/") for _method, path, _body in paths):
         unexpected = [path for _method, path, _body in paths if path not in {"/api/v1/volume", "/api/v1/toggle-mute"}]
@@ -1370,7 +1445,7 @@ def check_volume_commands() -> bool:
     run_text = RUN_PATH.read_text(encoding="utf-8")
     if "/api/v1/toggle-mute" not in client_text or "/api/v1/volume" not in client_text:
         ok = fail("volume endpoints", "volume helpers must use the volume and mute API paths") and ok
-    if "volume_up" not in run_text or "mute_song" not in run_text:
+    if "volume_up" not in run_text or "mute_song" not in run_text or "volume_full" not in run_text:
         ok = fail("volume commands", "reaper.py must run YouTube Music volume commands") and ok
     banned = ("pycaw", "AudioUtilities", "waveOutSetVolume", "IAudioEndpointVolume")
     if any(item in client_text or item in run_text for item in banned):

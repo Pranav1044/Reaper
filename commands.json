@@ -142,7 +142,8 @@
     "volume_up": "Awaaz badha di sir",
     "volume_down": "Awaaz kam kar di sir",
     "mute": "Awaaz band kar di sir",
-    "unmute": "Awaaz chalu kar di sir"
+    "unmute": "Awaaz chalu kar di sir",
+    "volume_full": "Awaaz poori kar di sir"
   },
   "intents": {
     "pause": {
@@ -387,6 +388,20 @@
         "आवाज चालू करो",
         "आवाज चालू कर दो",
         "आवाज चालू"
+      ]
+    },
+    "volume_full": {
+      "action": "volume_full",
+      "phrases": [
+        "full volume",
+        "awaaz puri",
+        "awaaz poori",
+        "awaaz puri karo",
+        "awaaz poori karo",
+        "पूरी आवाज़",
+        "पूरी आवाज",
+        "आवाज़ पूरी",
+        "आवाज पूरी"
       ]
     },
     "play": {

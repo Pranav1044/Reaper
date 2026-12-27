@@ -26,6 +26,7 @@ from skills.ytmusic_api import (
     speak_text,
     unmute_song,
     volume_down,
+    volume_full,
     volume_up,
 )
 
@@ -91,6 +92,7 @@ def _run_control(intent: str, config: dict) -> None:
         "previous": skip_previous,
         "volume_up": volume_up,
         "volume_down": volume_down,
+        "volume_full": volume_full,
         "mute": mute_song,
         "unmute": unmute_song,
     }
@@ -101,6 +103,7 @@ def _run_control(intent: str, config: dict) -> None:
         "previous": "Pichla gaana, sir",
         "volume_up": "Awaaz badha di sir",
         "volume_down": "Awaaz kam kar di sir",
+        "volume_full": "Awaaz poori kar di sir",
         "mute": "Awaaz band kar di sir",
         "unmute": "Awaaz chalu kar di sir",
     }
@@ -216,6 +219,7 @@ def listen_for_commands(config: dict) -> int:
                             "previous",
                             "volume_up",
                             "volume_down",
+                            "volume_full",
                             "mute",
                             "unmute",
                         }:

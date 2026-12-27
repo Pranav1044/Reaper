@@ -711,5 +711,25 @@
   {
     "text": "Reaper band ho jao",
     "intent": "stop"
+  },
+  {
+    "text": "Reaper awaaz puri",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper awaaz poori",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper full volume",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper पूरी आवाज़",
+    "intent": "volume_full"
+  },
+  {
+    "text": "Reaper awaz puri",
+    "intent": "volume_full"
   }
 ]

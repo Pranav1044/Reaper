@@ -25,10 +25,11 @@ CONTROL_ORDER = (
     "mute",
     "volume_up",
     "volume_down",
+    "volume_full",
     "next",
     "previous",
 )
-VOLUME_INTENTS = ("unmute", "mute", "volume_up", "volume_down")
+VOLUME_INTENTS = ("unmute", "mute", "volume_up", "volume_down", "volume_full")
 VOLUME_SPELLINGS = {
     "awaz": "awaaz",
     "aavaj": "awaaz",
@@ -312,6 +313,7 @@ def route_text(
         "mute",
         "volume_up",
         "volume_down",
+        "volume_full",
         "wrong_song",
         "forget_song",
     ):
