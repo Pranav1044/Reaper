@@ -44,7 +44,7 @@ def main(print_banner: bool = True) -> int:
         speak_api_failure(str(error), config)
         return 1
     except KeyboardInterrupt:
-        speak_api_failure("Play was cancelled.", config)
+        print("Play stopped.", flush=True)
         return 1
     print(
         f"Playing {result['playing_title'] or result['title']} "
@@ -54,4 +54,8 @@ def main(print_banner: bool = True) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("Play stopped.", flush=True)
+        sys.exit(1)

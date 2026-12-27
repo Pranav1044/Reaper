@@ -11,6 +11,7 @@ from typing import Any
 
 from skills.ytmusic_api import (
     APP_EXE_NAME,
+    AUTH_TIMEOUT_SECONDS,
     DEFAULT_API_BASE,
     DEFAULT_AUTH_ID,
     INSERT_AFTER_CURRENT,
@@ -20,6 +21,8 @@ from skills.ytmusic_api import (
     api_settings,
     best_search_track,
     ensure_app_api,
+    get_access_token,
+    http_request,
     play_typed_song,
     queue_body,
     request_plan,
@@ -481,6 +484,8 @@ def check_new_token_saved() -> bool:
         return fail("new token", f"unexpected auth calls: {auth_calls}")
     if saved.get("ytm_access_token") != "fresh-token":
         return fail("new token", "access token was not saved")
+    if auth_calls[0]["timeout"] != AUTH_TIMEOUT_SECONDS or AUTH_TIMEOUT_SECONDS != 60:
+        return fail("new token", f"auth wait must be 60 seconds, got {auth_calls[0]['timeout']}")
     return pass_("new access token is requested and saved")
 
 
@@ -678,6 +683,142 @@ def check_api_failure_speaks() -> bool:
     return pass_("API failure is spoken and logged")
 
 
+def check_timeout_log() -> bool:
+    import socket
+    import threading
+
+    import skills.ytmusic_api as client
+
+    logged: list[str] = []
+    original_log = client.log_line
+    original_running = client.app_process_running
+    client.log_line = lambda message, config=None: logged.append(message) or (ROOT / "logs" / "reaper.log")  # type: ignore[assignment]
+    client.app_process_running = lambda: True  # type: ignore[assignment]
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def hang() -> None:
+        try:
+            conn, _addr = server.accept()
+            time_mod = __import__("time")
+            time_mod.sleep(2)
+            conn.close()
+        except OSError:
+            return
+
+    threading.Thread(target=hang, daemon=True).start()
+    token = "secret-token-must-not-appear"
+    try:
+        http_request(
+            "POST",
+            f"http://127.0.0.1:{port}/api/v1/search",
+            token=token,
+            body={"query": "Liggi"},
+            timeout=0.3,
+        )
+        return fail("timeout log", "expected a timeout")
+    except YtmApiError as error:
+        text = str(error)
+    finally:
+        client.log_line = original_log  # type: ignore[assignment]
+        client.app_process_running = original_running  # type: ignore[assignment]
+        server.close()
+    joined = " ".join(logged + [text])
+    ok = True
+    if "POST /api/v1/search" not in joined:
+        ok = fail("timeout log", f"endpoint missing: {joined}") and ok
+    if "waited=" not in joined:
+        ok = fail("timeout log", f"wait time missing: {joined}") and ok
+    if "YouTube Music.exe running=yes" not in joined:
+        ok = fail("timeout log", f"process state missing: {joined}") and ok
+    if token in joined:
+        ok = fail("timeout log", "token was logged") and ok
+    return pass_("timeout log names the endpoint, wait, and process") if ok else False
+
+
+def check_no_launch_when_running() -> bool:
+    launched: list[Path] = []
+    try:
+        ensure_app_api(
+            DEFAULT_API_BASE,
+            port_open=lambda base: False,
+            process_running=lambda: True,
+            find_apps=lambda: [Path("C:/YouTube Music/YouTube Music.exe")],
+            starter=lambda exe: launched.append(exe),
+            sleeper=lambda seconds: None,
+            wait_seconds=0,
+        )
+    except YtmApiError:
+        pass
+    if launched:
+        return fail("no relaunch", f"launched while process existed: {launched}")
+    return pass_("timeout does not launch YouTube Music when the process exists")
+
+
+def check_token_reuse_and_401() -> bool:
+    fake = FakeApi(token="fresh-token")
+    saved: dict[str, Any] = {}
+
+    def save_token(token: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+        settings = dict(config or {})
+        settings["ytm_access_token"] = token
+        saved.update(settings)
+        fake.token = token
+        return settings
+
+    import skills.ytmusic_api as client
+
+    original_save = client.save_access_token
+    original_log = client.log_line
+    client.save_access_token = save_token  # type: ignore[assignment]
+    client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
+    try:
+        token, _settings = get_access_token(
+            {
+                "ytm_api_base": DEFAULT_API_BASE,
+                "ytm_auth_id": DEFAULT_AUTH_ID,
+                "ytm_access_token": "saved-token",
+            },
+            http=fake,
+        )
+        if token != "saved-token" or fake.auth_count != 0:
+            return fail("token reuse", "saved token should be reused without a new auth request")
+        play_typed_song(
+            "Liggi",
+            config={
+                "ytm_api_base": DEFAULT_API_BASE,
+                "ytm_auth_id": DEFAULT_AUTH_ID,
+                "ytm_access_token": "stale-token",
+                "log_file": "logs/reaper.log",
+            },
+            http=fake,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+    except YtmApiError as error:
+        return fail("401 refresh", str(error))
+    finally:
+        client.save_access_token = original_save  # type: ignore[assignment]
+        client.log_line = original_log  # type: ignore[assignment]
+    if fake.auth_count != 1:
+        return fail("401 refresh", f"expected one new auth after 401, got {fake.auth_count}")
+    if saved.get("ytm_access_token") != "fresh-token":
+        return fail("401 refresh", "new token was not saved")
+    return pass_("saved token is reused until the API returns 401")
+
+
+def check_ctrl_c_clean() -> bool:
+    run_text = RUN_PATH.read_text(encoding="utf-8")
+    play_text = SCRIPT_PATH.read_text(encoding="utf-8")
+    if "Play stopped." not in run_text or "speak_api_failure(\"Play was cancelled.\"" in run_text:
+        return fail("ctrl-c", "reaper.py must stop cleanly on Ctrl+C")
+    if "Play stopped." not in play_text:
+        return fail("ctrl-c", "play_song.py must stop cleanly on Ctrl+C")
+    return pass_("Ctrl+C stops cleanly")
+
+
 def check_local_secret_files() -> bool:
     gitignore = GITIGNORE_PATH.read_text(encoding="utf-8")
     example = json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
@@ -714,6 +855,10 @@ def run_checks() -> int:
         check_no_automation,
         check_run_file,
         check_api_failure_speaks,
+        check_timeout_log,
+        check_no_launch_when_running,
+        check_token_reuse_and_401,
+        check_ctrl_c_clean,
         check_local_secret_files,
     ]
     failed = 0

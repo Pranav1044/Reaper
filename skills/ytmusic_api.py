@@ -26,9 +26,11 @@ DEFAULT_API_BASE = "http://127.0.0.1:26538"
 DEFAULT_AUTH_ID = "reaper"
 INSERT_AFTER_CURRENT = "INSERT_AFTER_CURRENT_VIDEO"
 API_TIMEOUT_SECONDS = 20
-AUTH_TIMEOUT_SECONDS = 90
+AUTH_TIMEOUT_SECONDS = 60
 START_WAIT_SECONDS = 30
 QUEUE_WAIT_SECONDS = 8
+API_RETRY_COUNT = 2
+API_RETRY_PAUSE = 0.5
 SW_HIDE = 0
 APP_EXE_NAME = "YouTube Music.exe"
 APP_PROCESS_NAMES = (APP_EXE_NAME,)
@@ -198,6 +200,32 @@ def _decode_body(raw: bytes) -> Any:
         return text
 
 
+def endpoint_label(method: str, url: str) -> str:
+    parsed = urlparse(url)
+    path = parsed.path or "/"
+    return f"{method.upper()} {path}"
+
+
+def _is_timeout(error: BaseException) -> bool:
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return True
+    reason = getattr(error, "reason", None)
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return True
+    text = str(error).lower()
+    return "timed out" in text
+
+
+def log_timeout(method: str, url: str, waited: float, config: dict[str, Any] | None = None) -> str:
+    running = "yes" if app_process_running() else "no"
+    message = (
+        f"timeout {endpoint_label(method, url)} waited={waited:.1f}s "
+        f"YouTube Music.exe running={running}"
+    )
+    log_line(message, config)
+    return message
+
+
 def http_request(
     method: str,
     url: str,
@@ -205,6 +233,7 @@ def http_request(
     token: str = "",
     body: dict[str, Any] | None = None,
     timeout: float = API_TIMEOUT_SECONDS,
+    config: dict[str, Any] | None = None,
 ) -> tuple[int, Any]:
     data = None
     headers = {"Accept": "application/json"}
@@ -214,13 +243,52 @@ def http_request(
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    started = time.time()
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return int(response.status), _decode_body(response.read())
     except urllib.error.HTTPError as error:
         return int(error.code), _decode_body(error.read())
     except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as error:
-        raise YtmApiError(f"YouTube Music API request failed: {error}") from error
+        waited = time.time() - started
+        if _is_timeout(error):
+            message = log_timeout(method, url, waited, config)
+            raise YtmApiError(message) from error
+        raise YtmApiError(
+            f"{endpoint_label(method, url)} failed: {error}"
+        ) from error
+
+
+def http_request_with_retry(
+    method: str,
+    url: str,
+    *,
+    token: str = "",
+    body: dict[str, Any] | None = None,
+    timeout: float = API_TIMEOUT_SECONDS,
+    config: dict[str, Any] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+    retries: int = API_RETRY_COUNT,
+) -> tuple[int, Any]:
+    pause = sleeper or time.sleep
+    last_error: YtmApiError | None = None
+    attempts = max(1, retries + 1)
+    for attempt in range(attempts):
+        try:
+            return http_request(
+                method,
+                url,
+                token=token,
+                body=body,
+                timeout=timeout,
+                config=config,
+            )
+        except YtmApiError as error:
+            last_error = error
+            if attempt + 1 >= attempts:
+                break
+            pause(API_RETRY_PAUSE)
+    raise last_error or YtmApiError(f"{endpoint_label(method, url)} failed.")
 
 
 def api_responds(base: str, timeout: float = 1.0) -> bool:
@@ -456,11 +524,12 @@ def ensure_app_api(
     launch = starter or start_app_hidden
     pause = sleeper or time.sleep
 
+    running = check_process()
     if check_port(base):
         return
 
     started = False
-    if not check_process():
+    if not running:
         apps = locate()
         if not apps:
             raise YtmApiError(
@@ -533,11 +602,7 @@ def get_access_token(
     info = api_settings(settings)
     sender = http or http_request
     if info["token"] and not force_new:
-        try:
-            if token_works(info["base"], info["token"], http=sender):
-                return info["token"], settings
-        except YtmApiError:
-            pass
+        return info["token"], settings
     token = request_access_token(info["base"], info["auth_id"], http=sender)
     settings = save_access_token(token, settings)
     return token, settings
@@ -577,9 +642,45 @@ def _api_call(
     body: dict[str, Any] | None = None,
     http: HttpFn | None = None,
     expected: set[int],
+    retry: bool = True,
+    sleeper: Callable[[float], None] | None = None,
+    config: dict[str, Any] | None = None,
 ) -> Any:
-    sender = http or http_request
-    status, payload = sender(method, url, token=token, body=body)
+    if http is None:
+        if retry:
+            status, payload = http_request_with_retry(
+                method,
+                url,
+                token=token,
+                body=body,
+                sleeper=sleeper,
+                config=config,
+            )
+        else:
+            status, payload = http_request(
+                method,
+                url,
+                token=token,
+                body=body,
+                config=config,
+            )
+    else:
+        sender = http
+        last_error: YtmApiError | None = None
+        attempts = (API_RETRY_COUNT + 1) if retry else 1
+        status, payload = 0, None
+        for attempt in range(attempts):
+            try:
+                status, payload = sender(method, url, token=token, body=body)
+                last_error = None
+                break
+            except YtmApiError as error:
+                last_error = error
+                if attempt + 1 >= attempts:
+                    raise
+                (sleeper or time.sleep)(API_RETRY_PAUSE)
+        if last_error is not None:
+            raise last_error
     if status == 401:
         raise YtmApiError("unauthorized")
     if status not in expected:
@@ -597,7 +698,7 @@ def wait_for_player(
     last_error = "player did not become ready"
     while time.time() < deadline:
         try:
-            payload = call("GET", "/api/v1/song", None, {200, 204})
+            payload = call("GET", "/api/v1/song", None, {200, 204}, retry=False)
             return (200 if isinstance(payload, dict) else 204), payload
         except YtmApiError as error:
             last_error = str(error)
@@ -623,7 +724,7 @@ def _session(
     http: HttpFn | None = None,
     ensure_app: Callable[[str], None] | None = None,
     sleeper: Callable[[float], None] | None = None,
-) -> tuple[dict[str, Any], Callable[[str, str, dict[str, Any] | None, set[int]], Any], Callable[[float], None]]:
+) -> tuple[dict[str, Any], Callable[..., Any], Callable[[float], None]]:
     settings = dict(config or ensure_local_config())
     info = api_settings(settings)
     sender = http or http_request
@@ -632,7 +733,13 @@ def _session(
     ready(info["base"])
     token, settings = get_access_token(settings, http=sender)
 
-    def call(method: str, path: str, body: dict[str, Any] | None, expected: set[int]) -> Any:
+    def call(
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        expected: set[int],
+        retry: bool = True,
+    ) -> Any:
         nonlocal token, settings
         try:
             return _api_call(
@@ -642,6 +749,9 @@ def _session(
                 body=body,
                 http=sender,
                 expected=expected,
+                retry=retry,
+                sleeper=pause,
+                config=settings,
             )
         except YtmApiError as error:
             if str(error) != "unauthorized":
@@ -654,6 +764,9 @@ def _session(
                 body=body,
                 http=sender,
                 expected=expected,
+                retry=retry,
+                sleeper=pause,
+                config=settings,
             )
 
     return settings, call, pause
@@ -764,7 +877,7 @@ def _play_track(
         deadline = time.time() + QUEUE_WAIT_SECONDS
         while time.time() < deadline:
             try:
-                queued_payload = call("GET", "/api/v1/queue", None, {200, 204})
+                queued_payload = call("GET", "/api/v1/queue", None, {200, 204}, retry=False)
             except YtmApiError:
                 queued_payload = None
             if queued_payload is not None:
@@ -778,7 +891,7 @@ def _play_track(
         deadline = time.time() + QUEUE_WAIT_SECONDS
         while time.time() < deadline:
             try:
-                next_payload = call("GET", "/api/v1/queue/next", None, {200, 204})
+                next_payload = call("GET", "/api/v1/queue/next", None, {200, 204}, retry=False)
             except YtmApiError:
                 next_payload = None
             if isinstance(next_payload, dict) and str(next_payload.get("videoId") or "") == track.id:
