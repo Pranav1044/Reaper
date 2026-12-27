@@ -42,5 +42,8 @@
   "spotify_redirect_uri": "http://127.0.0.1:8888/callback",
   "spotify_market": "IN",
   "spotify_cache": ".spotify_cache",
-  "log_file": "logs/reaper.log"
+  "log_file": "logs/reaper.log",
+  "ytm_api_base": "http://127.0.0.1:26538",
+  "ytm_auth_id": "reaper",
+  "ytm_access_token": ""
 }

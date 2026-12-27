@@ -1,0 +1,477 @@
+"""Check typed-song playback requests against the uploaded YouTube Music API definition."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from skills.ytmusic_api import (
+    DEFAULT_API_BASE,
+    DEFAULT_AUTH_ID,
+    INSERT_AFTER_CURRENT,
+    YtmApiError,
+    api_settings,
+    best_search_track,
+    play_typed_song,
+    queue_body,
+    request_plan,
+    search_body,
+)
+
+ROOT = Path(__file__).resolve().parent
+API_PATH = ROOT / "ytm-api.json"
+SCRIPT_PATH = ROOT / "play_song.py"
+CLIENT_PATH = ROOT / "skills" / "ytmusic_api.py"
+GITIGNORE_PATH = ROOT / ".gitignore"
+EXAMPLE_PATH = ROOT / "config.example.json"
+BANNED_IMPORTS = {
+    "webbrowser",
+    "pyautogui",
+    "keyboard",
+    "mouse",
+    "pynput",
+    "ctypes.wintypes",
+}
+BANNED_CALLS = {
+    "webbrowser.open",
+    "SetForegroundWindow",
+    "mouse_event",
+    "keybd_event",
+    "SendInput",
+}
+
+
+def load_api() -> dict[str, Any]:
+    with API_PATH.open(encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise RuntimeError(f"API definition is not an object: {API_PATH}")
+    return data
+
+
+def fail(name: str, detail: str) -> bool:
+    print(f"FAIL: {name}: {detail}")
+    return False
+
+
+def pass_(name: str) -> bool:
+    print(f"PASS: {name}")
+    return True
+
+
+def schema_for(api: dict[str, Any], path: str, method: str) -> dict[str, Any]:
+    entry = ((api.get("paths") or {}).get(path) or {}).get(method.lower())
+    if not isinstance(entry, dict):
+        raise AssertionError(f"API definition has no {method.upper()} {path}")
+    return entry
+
+
+def json_schema(entry: dict[str, Any], status: str) -> dict[str, Any]:
+    content = (((entry.get("responses") or {}).get(status) or {}).get("content") or {}).get(
+        "application/json"
+    ) or {}
+    schema = content.get("schema") or {}
+    return schema if isinstance(schema, dict) else {}
+
+
+def request_schema(entry: dict[str, Any]) -> dict[str, Any]:
+    content = ((entry.get("requestBody") or {}).get("content") or {}).get("application/json") or {}
+    schema = content.get("schema") or {}
+    return schema if isinstance(schema, dict) else {}
+
+
+def check_api_definition() -> bool:
+    api = load_api()
+    ok = True
+    auth = schema_for(api, "/auth/{id}", "post")
+    if auth.get("security") != []:
+        ok = fail("auth security", "POST /auth/{id} should not require a bearer token") and ok
+    auth_schema = json_schema(auth, "200")
+    if "accessToken" not in (auth_schema.get("required") or []):
+        ok = fail("auth response", "200 response must require accessToken") and ok
+    if "403" not in (auth.get("responses") or {}):
+        ok = fail("auth 403", "POST /auth/{id} must document 403") and ok
+
+    search = schema_for(api, "/api/v1/search", "post")
+    search_schema = request_schema(search)
+    if search_schema.get("required") != ["query"]:
+        ok = fail("search body", "search must require query") and ok
+    search_props = set((search_schema.get("properties") or {}).keys())
+    if search_props != {"query", "params", "continuation"}:
+        ok = fail("search properties", f"unexpected search fields: {sorted(search_props)}") and ok
+
+    queue = schema_for(api, "/api/v1/queue", "post")
+    queue_schema = request_schema(queue)
+    if queue_schema.get("required") != ["videoId"]:
+        ok = fail("queue body", "queue must require videoId") and ok
+    insert = ((queue_schema.get("properties") or {}).get("insertPosition") or {})
+    if INSERT_AFTER_CURRENT not in (insert.get("enum") or []):
+        ok = fail("insertPosition", "queue must allow INSERT_AFTER_CURRENT_VIDEO") and ok
+    if "204" not in (queue.get("responses") or {}):
+        ok = fail("queue 204", "queue add must succeed with 204") and ok
+
+    nxt = schema_for(api, "/api/v1/next", "post")
+    if "204" not in (nxt.get("responses") or {}):
+        ok = fail("next 204", "POST /api/v1/next must succeed with 204") and ok
+
+    song = schema_for(api, "/api/v1/song", "get")
+    song_required = set(json_schema(song, "200").get("required") or [])
+    if not {"title", "artist", "videoId"}.issubset(song_required):
+        ok = fail("song response", "GET /api/v1/song must require title, artist, and videoId") and ok
+
+    queue_next = schema_for(api, "/api/v1/queue/next", "get")
+    next_required = set(json_schema(queue_next, "200").get("required") or [])
+    if "videoId" not in next_required:
+        ok = fail("queue next", "GET /api/v1/queue/next must require videoId") and ok
+
+    security = ((api.get("components") or {}).get("securitySchemes") or {}).get("bearerAuth") or {}
+    if security.get("scheme") != "bearer":
+        ok = fail("bearer", "API calls must use HTTP bearer auth") and ok
+    return pass_("API definition shapes") if ok else False
+
+
+def check_request_plan() -> bool:
+    api = load_api()
+    plan = request_plan(DEFAULT_AUTH_ID, "Liggi", "abc123")
+    by_name = {item["name"]: item for item in plan}
+    ok = True
+
+    auth = by_name["auth"]
+    if auth["method"] != "POST" or auth["path"] != "/auth/reaper" or auth["auth"] or auth["body"] is not None:
+        ok = fail("auth request", f"unexpected auth request: {auth}") and ok
+    schema_for(api, "/auth/{id}", "post")
+
+    search = by_name["search"]
+    search_schema = request_schema(schema_for(api, "/api/v1/search", "post"))
+    if search["method"] != "POST" or search["path"] != "/api/v1/search" or not search["auth"]:
+        ok = fail("search request", f"unexpected search request: {search}") and ok
+    body = search["body"] or {}
+    missing = [key for key in (search_schema.get("required") or []) if key not in body]
+    extra = [key for key in body if key not in (search_schema.get("properties") or {})]
+    if missing or extra or body.get("query") != "Liggi":
+        ok = fail("search body", f"missing={missing} extra={extra} body={body}") and ok
+
+    queue = by_name["queue"]
+    queue_schema = request_schema(schema_for(api, "/api/v1/queue", "post"))
+    qbody = queue["body"] or {}
+    missing = [key for key in (queue_schema.get("required") or []) if key not in qbody]
+    extra = [key for key in qbody if key not in (queue_schema.get("properties") or {})]
+    allowed = ((queue_schema.get("properties") or {}).get("insertPosition") or {}).get("enum") or []
+    if (
+        queue["method"] != "POST"
+        or queue["path"] != "/api/v1/queue"
+        or not queue["auth"]
+        or missing
+        or extra
+        or qbody.get("insertPosition") not in allowed
+        or qbody.get("insertPosition") != INSERT_AFTER_CURRENT
+    ):
+        ok = fail("queue request", f"missing={missing} extra={extra} body={qbody}") and ok
+
+    nxt = by_name["next"]
+    if nxt["method"] != "POST" or nxt["path"] != "/api/v1/next" or nxt["body"] is not None or not nxt["auth"]:
+        ok = fail("next request", f"unexpected next request: {nxt}") and ok
+
+    if search_body("Liggi") != {"query": "Liggi"}:
+        ok = fail("search helper", "search_body must send only query") and ok
+    if queue_body("abc123") != {"videoId": "abc123", "insertPosition": INSERT_AFTER_CURRENT}:
+        ok = fail("queue helper", "queue_body must add after the current song") and ok
+    return pass_("script request shapes match the API definition") if ok else False
+
+
+def sample_search_payload() -> dict[str, Any]:
+    def item(video_id: str, title: str, artist: str) -> dict[str, Any]:
+        return {
+            "musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": video_id},
+                "flexColumns": [
+                    {
+                        "musicResponsiveListItemFlexColumnRenderer": {
+                            "text": {"runs": [{"text": title}]}
+                        }
+                    },
+                    {
+                        "musicResponsiveListItemFlexColumnRenderer": {
+                            "text": {"runs": [{"text": artist}]}
+                        }
+                    },
+                ],
+            }
+        }
+
+    return {
+        "contents": {
+            "tabbedSearchResultsRenderer": {
+                "tabs": [
+                    {
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {
+                                            "musicShelfRenderer": {
+                                                "contents": [
+                                                    item("cover1", "Liggi cover", "Someone"),
+                                                    item("liggi1", "Liggi", "Ritviz"),
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+
+
+class FakeApi:
+    def __init__(self, token: str = "saved-token") -> None:
+        self.token = token
+        self.calls: list[dict[str, Any]] = []
+        self.auth_count = 0
+        self.current_id = "old-song"
+        self.next_id = ""
+
+    def __call__(
+        self,
+        method: str,
+        url: str,
+        token: str = "",
+        body: dict[str, Any] | None = None,
+        timeout: float = 20,
+    ) -> tuple[int, Any]:
+        self.calls.append(
+            {"method": method, "url": url, "token": token, "body": body, "timeout": timeout}
+        )
+        path = url.split("26538", 1)[-1]
+        if path == "/auth/reaper":
+            self.auth_count += 1
+            return 200, {"accessToken": "fresh-token"}
+        if token != self.token and token != "fresh-token":
+            return 401, "Unauthorized"
+        if path == "/api/v1/song" and method == "GET":
+            return 200, {
+                "title": "Liggi" if self.current_id == "liggi1" else "Old Song",
+                "artist": "Ritviz" if self.current_id == "liggi1" else "Other",
+                "views": 1,
+                "songDuration": 100,
+                "videoId": self.current_id,
+                "mediaType": "AUDIO",
+            }
+        if path == "/api/v1/search":
+            return 200, sample_search_payload()
+        if path == "/api/v1/queue" and method == "POST":
+            self.next_id = str((body or {}).get("videoId") or "")
+            return 204, None
+        if path == "/api/v1/queue/next":
+            if not self.next_id:
+                return 204, None
+            return 200, {
+                "title": "Liggi",
+                "artist": "Ritviz",
+                "views": 1,
+                "songDuration": 100,
+                "videoId": self.next_id,
+                "mediaType": "AUDIO",
+            }
+        if path == "/api/v1/next":
+            if self.next_id:
+                self.current_id = self.next_id
+            return 204, None
+        return 500, {"error": path}
+
+
+def check_play_sequence() -> bool:
+    fake = FakeApi()
+    saved: dict[str, Any] = {}
+
+    def save_token(token: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+        settings = dict(config or {})
+        settings["ytm_access_token"] = token
+        saved.update(settings)
+        fake.token = token
+        return settings
+
+    import skills.ytmusic_api as client
+
+    original_save = client.save_access_token
+    original_log = client.log_line
+    client.save_access_token = save_token  # type: ignore[assignment]
+    client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
+    try:
+        result = play_typed_song(
+            "Liggi",
+            config={
+                "ytm_api_base": DEFAULT_API_BASE,
+                "ytm_auth_id": DEFAULT_AUTH_ID,
+                "ytm_access_token": "saved-token",
+                "log_file": "logs/reaper.log",
+            },
+            http=fake,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+    except YtmApiError as error:
+        return fail("play sequence", str(error))
+    finally:
+        client.save_access_token = original_save  # type: ignore[assignment]
+        client.log_line = original_log  # type: ignore[assignment]
+
+    paths = [(call["method"], call["url"].split("26538", 1)[-1], call["body"]) for call in fake.calls]
+    needed = [
+        ("GET", "/api/v1/song", None),
+        ("POST", "/api/v1/search", {"query": "Liggi"}),
+        ("POST", "/api/v1/queue", {"videoId": "liggi1", "insertPosition": INSERT_AFTER_CURRENT}),
+        ("POST", "/api/v1/next", None),
+    ]
+    ok = True
+    for item in needed:
+        if item not in paths:
+            ok = fail("play sequence", f"missing request {item} in {paths}") and ok
+    if fake.auth_count != 0:
+        ok = fail("token reuse", "saved token should be reused") and ok
+    if any(call["token"] != "saved-token" for call in fake.calls if "/api/" in call["url"]):
+        ok = fail("bearer token", "API calls must send the saved bearer token") and ok
+    if not result.get("ok") or result.get("video_id") != "liggi1":
+        ok = fail("best result", f"expected Liggi, got {result}") and ok
+    chosen = best_search_track("Liggi", sample_search_payload())
+    if chosen.id != "liggi1":
+        ok = fail("best search track", f"chose {chosen.id}") and ok
+    return pass_("search, queue after current, then skip") if ok else False
+
+
+def check_new_token_saved() -> bool:
+    fake = FakeApi(token="fresh-token")
+    saved: dict[str, Any] = {}
+
+    def save_token(token: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
+        settings = dict(config or {})
+        settings["ytm_access_token"] = token
+        saved.update(settings)
+        return settings
+
+    import skills.ytmusic_api as client
+
+    original_save = client.save_access_token
+    original_log = client.log_line
+    client.save_access_token = save_token  # type: ignore[assignment]
+    client.log_line = lambda message, config=None: ROOT / "logs" / "reaper.log"  # type: ignore[assignment]
+    try:
+        play_typed_song(
+            "Liggi",
+            config={
+                "ytm_api_base": DEFAULT_API_BASE,
+                "ytm_auth_id": DEFAULT_AUTH_ID,
+                "ytm_access_token": "",
+                "log_file": "logs/reaper.log",
+            },
+            http=fake,
+            ensure_app=lambda base: None,
+            sleeper=lambda seconds: None,
+        )
+    except YtmApiError as error:
+        return fail("new token", str(error))
+    finally:
+        client.save_access_token = original_save  # type: ignore[assignment]
+        client.log_line = original_log  # type: ignore[assignment]
+
+    auth_calls = [call for call in fake.calls if call["url"].endswith("/auth/reaper")]
+    if len(auth_calls) != 1 or auth_calls[0]["method"] != "POST" or auth_calls[0]["body"] is not None:
+        return fail("new token", f"unexpected auth calls: {auth_calls}")
+    if saved.get("ytm_access_token") != "fresh-token":
+        return fail("new token", "access token was not saved")
+    return pass_("new access token is requested and saved")
+
+
+def imported_names(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+    return names
+
+
+def check_no_automation() -> bool:
+    ok = True
+    for path in (SCRIPT_PATH, CLIENT_PATH):
+        names = imported_names(path)
+        banned = sorted(name for name in names if name in BANNED_IMPORTS or name.split(".")[0] in BANNED_IMPORTS)
+        text = path.read_text(encoding="utf-8")
+        hits = [item for item in BANNED_CALLS if item in text]
+        if banned or hits:
+            ok = fail("no automation", f"{path.name} uses {banned or hits}") and ok
+    return pass_("no browser, mouse, or keyboard automation") if ok else False
+
+
+def check_local_secret_files() -> bool:
+    gitignore = GITIGNORE_PATH.read_text(encoding="utf-8")
+    example = json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
+    ok = True
+    if "config.json" not in gitignore:
+        ok = fail("gitignore", "config.json must stay untracked") and ok
+    if example.get("ytm_api_base") != DEFAULT_API_BASE:
+        ok = fail("example base", "config.example.json must use http://127.0.0.1:26538") and ok
+    if example.get("ytm_auth_id") != DEFAULT_AUTH_ID:
+        ok = fail("example auth id", "config.example.json must use auth id reaper") and ok
+    if example.get("ytm_access_token"):
+        ok = fail("example token", "config.example.json must not contain an access token") and ok
+    settings = api_settings(
+        {
+            "ytm_api_base": DEFAULT_API_BASE,
+            "ytm_auth_id": DEFAULT_AUTH_ID,
+            "ytm_access_token": "",
+        }
+    )
+    if settings["base"] != DEFAULT_API_BASE or settings["auth_id"] != DEFAULT_AUTH_ID:
+        ok = fail("settings", f"unexpected API settings: {settings}") and ok
+    return pass_("token stays in local config.json") if ok else False
+
+
+def run_checks() -> int:
+    checks = [
+        check_api_definition,
+        check_request_plan,
+        check_play_sequence,
+        check_new_token_saved,
+        check_no_automation,
+        check_local_secret_files,
+    ]
+    failed = 0
+    for check in checks:
+        if not check():
+            failed += 1
+    if failed:
+        print(f"FAIL: {failed} of {len(checks)} checks failed.")
+        return 1
+    print(f"PASS: every typed-song check passed ({len(checks)}).")
+    return 0
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Check typed-song YouTube Music API requests.")
+    parser.add_argument("--check", action="store_true", help="Run the automated checks.")
+    parser.add_argument("--verbose", action="store_true", help="Print every automated check.")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    from core.check_output import quiet_checks
+
+    with quiet_checks(args.verbose or not args.check):
+        return run_checks()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
