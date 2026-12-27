@@ -573,8 +573,10 @@ def check_hidden_start() -> bool:
         return fail("hidden start", "must look for YouTube Music.exe")
     if SW_HIDE != 0:
         return fail("hidden start", "SW_HIDE must be 0")
-    if "SetForegroundWindow" in source or "ShowWindow(" in source:
+    if "SetForegroundWindow" in source:
         return fail("hidden start", "must not bring a window to the front")
+    if "hide_youtube_music_windows" not in source:
+        return fail("hidden start", "must hide YouTube Music windows after start")
     return pass_("starts YouTube Music.exe hidden and waits for the API")
 
 
@@ -809,6 +811,37 @@ def check_token_reuse_and_401() -> bool:
     return pass_("saved token is reused until the API returns 401")
 
 
+def check_refused_search_does_not_launch() -> bool:
+    from skills.ytmusic_api import wait_for_api_without_launch
+
+    launched = {"count": 0}
+    polls = {"count": 0}
+
+    def port_open(base: str) -> bool:
+        del base
+        polls["count"] += 1
+        return polls["count"] > 2
+
+    try:
+        wait_for_api_without_launch(
+            DEFAULT_API_BASE,
+            port_open=port_open,
+            sleeper=lambda seconds: None,
+            wait_seconds=START_WAIT_SECONDS,
+        )
+    except YtmApiError as error:
+        return fail("refused search", str(error))
+    source = CLIENT_PATH.read_text(encoding="utf-8")
+    if "wait_for_api_without_launch" not in source or "launch(" in source.split("def wait_for_api_without_launch", 1)[-1].split("def play_typed_song", 1)[0]:
+        return fail("refused search", "refused search recovery must not launch the app")
+    if launched["count"]:
+        return fail("refused search", "launch was called")
+    play_source = source.split("def play_typed_song", 1)[-1]
+    if "10061" not in source or "wait_for_api_without_launch" not in play_source:
+        return fail("refused search", "play must recover a refused POST /api/v1/search without launching")
+    return pass_("refused search waits for the API and does not launch")
+
+
 def check_ctrl_c_clean() -> bool:
     run_text = RUN_PATH.read_text(encoding="utf-8")
     play_text = SCRIPT_PATH.read_text(encoding="utf-8")
@@ -858,6 +891,7 @@ def run_checks() -> int:
         check_timeout_log,
         check_no_launch_when_running,
         check_token_reuse_and_401,
+        check_refused_search_does_not_launch,
         check_ctrl_c_clean,
         check_local_secret_files,
     ]

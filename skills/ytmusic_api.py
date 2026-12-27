@@ -300,18 +300,60 @@ def api_responds(base: str, timeout: float = 1.0) -> bool:
     except urllib.error.HTTPError:
         return True
     except (urllib.error.URLError, TimeoutError, socket.timeout, OSError):
-        parsed = urlparse(base)
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 80
-        try:
-            with socket.create_connection((host, port), timeout=timeout):
-                return True
-        except OSError:
-            return False
+        return False
 
 
 def api_port_open(base: str, timeout: float = 1.0) -> bool:
     return api_responds(base, timeout=timeout)
+
+
+def _pid_image_name(pid: int) -> str:
+    if os.name != "nt" or pid <= 0:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    process_query = 0x1000
+    handle = ctypes.windll.kernel32.OpenProcess(process_query, False, pid)
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(32768)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if ctypes.windll.kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return Path(buffer.value).name
+        return ""
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+
+
+def youtube_music_window_handles() -> list[int]:
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def callback(hwnd: int, _lparam: int) -> bool:
+        pid = wintypes.DWORD()
+        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if _pid_image_name(int(pid.value)).lower() == APP_EXE_NAME.lower():
+            found.append(int(hwnd))
+        return True
+
+    ctypes.windll.user32.EnumWindows(callback, 0)
+    return found
+
+
+def hide_youtube_music_windows() -> None:
+    if os.name != "nt":
+        return
+    import ctypes
+
+    for hwnd in youtube_music_window_handles():
+        ctypes.windll.user32.ShowWindow(hwnd, SW_HIDE)
 
 
 def app_process_running() -> bool:
@@ -324,9 +366,11 @@ def app_process_running() -> bool:
             stderr=subprocess.DEVNULL,
         )
     except (OSError, subprocess.CalledProcessError):
-        return False
+        output = ""
     lowered = output.lower()
-    return any(name.lower() in lowered for name in APP_PROCESS_NAMES)
+    if any(name.lower() in lowered for name in APP_PROCESS_NAMES):
+        return True
+    return bool(youtube_music_window_handles())
 
 
 def _add_exe(found: list[Path], path: Path) -> None:
@@ -502,6 +546,7 @@ def start_app_hidden(exe: Path) -> None:
         stderr=subprocess.DEVNULL,
         creationflags=CREATE_NO_WINDOW,
     )
+    hide_youtube_music_windows()
 
 
 def start_app_minimised(exe: Path) -> None:
@@ -541,7 +586,10 @@ def ensure_app_api(
 
     deadline = time.time() + wait_seconds
     while time.time() < deadline:
+        if started:
+            hide_youtube_music_windows()
         if check_port(base):
+            hide_youtube_music_windows()
             return
         pause(0.5)
     if started:
@@ -824,6 +872,30 @@ def play_video_id(
     )
 
 
+def _is_refused(error: BaseException) -> bool:
+    text = str(error).lower()
+    return "10061" in text or "actively refused" in text or "connection refused" in text
+
+
+def wait_for_api_without_launch(
+    base: str,
+    *,
+    port_open: Callable[[str], bool] | None = None,
+    sleeper: Callable[[float], None] | None = None,
+    wait_seconds: float = START_WAIT_SECONDS,
+) -> None:
+    check_port = port_open or api_responds
+    pause = sleeper or time.sleep
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline:
+        if check_port(base):
+            return
+        pause(0.5)
+    raise YtmApiError(
+        f"POST /api/v1/search was refused, and {base} did not accept connections within {int(wait_seconds)} seconds."
+    )
+
+
 def play_typed_song(
     query: str,
     *,
@@ -842,15 +914,26 @@ def play_typed_song(
         sleeper=sleeper,
     )
     wait_for_player(call, sleeper=pause)
-    search_payload = call("POST", "/api/v1/search", search_body(song_name), {200})
+    try:
+        search_payload = call("POST", "/api/v1/search", search_body(song_name), {200})
+    except YtmApiError as error:
+        if not _is_refused(error):
+            raise
+        wait_for_api_without_launch(
+            api_settings(settings)["base"],
+            sleeper=pause,
+        )
+        search_payload = call("POST", "/api/v1/search", search_body(song_name), {200})
     track = best_search_track(song_name, search_payload)
-    return _play_track(
+    result = _play_track(
         track,
         query=song_name,
         settings=settings,
         call=call,
         pause=pause,
     )
+    hide_youtube_music_windows()
+    return result
 
 
 def _play_track(
